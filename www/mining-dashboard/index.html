@@ -1,0 +1,1520 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Avalon Mining Dashboard v31</title>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@300;400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #0a1224;
+      background-image:
+        radial-gradient(ellipse 80% 60% at 75% -10%, rgba(120, 90, 220, 0.22) 0%, transparent 55%),
+        radial-gradient(ellipse 70% 80% at 20% 30%, rgba(60, 130, 220, 0.14) 0%, transparent 60%),
+        radial-gradient(ellipse 60% 50% at 50% 110%, rgba(90, 200, 232, 0.10) 0%, transparent 50%);
+      background-attachment: fixed;
+      min-height: 100vh;
+      overflow-x: hidden;
+      font-family: 'IBM Plex Sans', -apple-system, sans-serif;
+      color: #e8eef8;
+    }
+    @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.4; } }
+    @keyframes glowPulse { 0%, 100% { box-shadow: 0 0 12px rgba(93,208,232,0.18); } 50% { box-shadow: 0 0 24px rgba(93,208,232,0.32); } }
+    input[type="range"] { -webkit-appearance:none; appearance:none; background:rgba(255,255,255,0.06); border-radius:4px; height:5px; outline:none; }
+    input[type="range"]::-webkit-slider-thumb { -webkit-appearance:none; appearance:none; width:14px; height:14px; border-radius:50%; background:#5dd0e8; cursor:pointer; border:2px solid #0a1224; box-shadow: 0 0 8px rgba(93,208,232,0.5); }
+    button { transition: all 0.15s ease; font-family: 'IBM Plex Sans', sans-serif; }
+    button:hover { filter: brightness(1.15); transform: translateY(-1px); }
+    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar-track { background: #0a1224; }
+    ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.08); border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.14); }
+  </style>
+  <script crossorigin src="https://unpkg.com/react@18.3.1/umd/react.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.production.min.js"></script>
+  <script crossorigin src="https://unpkg.com/prop-types@15.8.1/prop-types.min.js"></script>
+  <script crossorigin src="https://unpkg.com/recharts@2.12.7/umd/Recharts.js"></script>
+  <script crossorigin src="https://unpkg.com/@babel/standalone@7.24.7/babel.min.js"></script>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel" data-type="module">
+// =============================================================================
+// AVALON MINI 3 — SOLAR MINING + HEATING DASHBOARD v31
+// 15-stage SSOT · v6.10 three-toggle heating + boost + tunables · navy/cyan glass
+//
+// v31: smoothing drop + Settings card. Pairs with YAML v6.10.
+//
+//   (A) bedroom_temp_5min_average dropped (paired with YAML v6.10).
+//       Dashboard no longer subscribes to the raw Shelly separately —
+//       sensor.bedroom_temp_effective IS the raw Shelly now (with cache
+//       fallback). The v28 raw-vs-smoothed lag pill on the bedroom card
+//       is removed (no divergence possible). PriorityChain row-4
+//       "raw {x} · avg {y}" augmentation gone for the same reason.
+//
+//   (B) Settings card added (collapsible, sits above System Health).
+//       Six sliders write to the new input_number entities exposed by
+//       YAML v6.10:
+//         - Boost offset (default −0.1°C, below target+this → 810W)
+//         - Off offset (default +0.2°C, above target+this → 0W)
+//         - Window start hour (default 19)
+//         - Window end hour (default 7)
+//         - Heat price ceiling (default 25c, stale auto-tightens -5)
+//         - Manual boost duration (default 45 min)
+//       The thermostat and boost automation read these live — no YAML
+//       edit, no HA restart required to retune. Sliders are bounded to
+//       the same ranges as the input_number entity definitions.
+//
+// v30.2: visual cleanup — full-width chart + consolidated header pill.
+//
+// v30.2: layout cleanup — chart full-width, header consolidated.
+//   - Two header pills (workMode + meta) merged into ONE chain-style pill
+//     showing icon + state + live reason + result_label chip. Eliminates
+//     the doubled-up "Off / Heat Boost" duplication.
+//   - Decision Priority Chain card removed entirely. The collapsed-view
+//     explanation now lives in the header pill (the "this is what's
+//     happening right now" surface). Full 15-row chain still on
+//     sensor.mining_state.priority_chain for HA Dev Tools inspection
+//     when debugging is needed.
+//   - Chart now spans the full width of its row (was 5fr/3fr split).
+//   - REFRESH BE button removed from controls strip (the daily midnight
+//     pull still runs; #5 will move to 4-hourly cadence).
+//   - "Stuck?" miner connectivity badge removed from header telemetry row.
+//     Miner data refreshes via scan_interval: 30 in configuration.yaml
+//     (every 30 seconds — the underlying ceiling of cgminer's API).
+//
+// v30.1: self-reporting version pill in the header (v30.x · pkg 6.9).
+//   Dashboard half hardcoded in JS, package half read live from
+//   sensor.mining_state.attributes.yaml_version so deploys can't go
+//   visibly lopsided.
+//
+// v30: PriorityChain reads from YAML SSOT.
+//   The chain visualization previously reimplemented all 14 priority
+//   conditions in JavaScript — the YAML elif chain decided the actual
+//   state, the JS chain decided which row to highlight. Every threshold
+//   change required two edits, and the dashboard could drift from YAML
+//   truth (the v6.8 thermostat refactor would have done exactly that
+//   if I hadn't caught it).
+//
+//   YAML v6.9 now publishes the full chain as a JSON attribute on
+//   sensor.mining_state.priority_chain — each of the 15 rows comes
+//   pre-evaluated with {id, label, cond, result_state, result_label,
+//   condition, fired, disabled}. PriorityChain parses that attribute
+//   and renders directly. Zero local condition logic.
+//
+//   Practical effect: when you change boost_threshold from -0.1 to -0.2
+//   in YAML, the chain panel updates automatically on next sensor eval.
+//   No corresponding JS edit. Chain CAN'T drift from state machine truth.
+//
+//   New row 6: manual heat boost (previously absent from the panel
+//   despite firing at priority 6 since v6.7). 15 rows total now.
+//
+//   Row-4 lag indicator (raw vs avg) stays in the dashboard — it's a
+//   pure display diagnostic that the YAML doesn't need to know about.
+//
+// v29: 3-band thermostat polish. Pairs with YAML v6.8.
+//   The thermostat redesign in YAML v6.8 replaces the old deadband+sticky
+//   logic with three explicit bands around target:
+//
+//     ≥ 24.5°C            hot   (safety, sticky to 23.5)
+//     target+0.2 → 24.5°C off   (overshoot allowance, then cooling)
+//     target−0.1 → target+0.2  HOLD 425W (maintain band, 0.3°C wide)
+//     < target−0.1°C      BOOST 810W (default heat mode, drives to target)
+//
+//   Old design (v6.5) made target a CEILING — heater hit target, went off,
+//   waited for 0.5°C drop, then went back to gentle 425W hold mode. With
+//   the miner's 425W input often less than room heat loss, the room
+//   equilibrated below target and never reached it. Target was effectively
+//   an unreachable ceiling, not a setpoint.
+//
+//   New design treats target as a true setpoint:
+//     - Default heating mode is BOOST (810W) — climbs to target reliably
+//     - HOLD (425W) only fires inside the 0.3°C maintain band around target
+//     - OFF only fires when room overshoots target by 0.2°C
+//     - The band structure provides hysteresis naturally — no separate
+//       was_heating sticky logic needed on the cold side
+//
+//   Dashboard changes:
+//     - getStateReason() updated: heating_boost / heating_hold subtitles
+//       reference new thresholds; standby_night heating branch checks
+//       off_threshold instead of target (the "deadband" reason path is
+//       removed since v6.8 has no deadband)
+//     - PriorityChain rows 6/7 show new conditions:
+//         Row 6: "Heat boost (room < 21.9°C)" → 810W aggressive climb
+//         Row 7: "Heat hold (21.9–22.2°C band)" → 425W gentle maintain
+//
+// v28: safety mirror + dynamic state-reason engine. Pairs with YAML v6.7.1.
+//
+//   (A) Hot-ceiling safety mirror
+//     FIELD INCIDENT: room hit 24.7°C (Shelly direct) while miner ran at
+//     810W. Priority 4 emergency_hot didn't fire because the 5-min averaged
+//     `bedroom_temp_effective` was still reading 22.6°C — averaging lag on
+//     a fast-rising room. YAML v6.7.1 patches this by taking MAX(smoothed,
+//     raw Shelly) in the safety branches only (thermostat stays smoothed
+//     to avoid flapping). Dashboard mirrors:
+//       - Subscribes to sensor.shellyhtg3_80b54e335638_temperature (raw)
+//       - PriorityChain row 4 shows `safety {temp_safety}°C` (the MAX
+//         value the YAML actually compares against the 24.5 ceiling)
+//       - Bedroom card grows a `RAW {x} · +{delta}°` pill that appears
+//         only when raw > smoothed by ≥0.3°C (orange) or ≥1.0°C (red).
+//         Pure diagnostic — surfaces the lag that hid the incident.
+//
+//   (B) Dynamic state-reason engine
+//     The static STATE_META `desc` strings were misleading for catch-all
+//     states — most notably `standby_night` always said "Grid too
+//     expensive" even when the real cause was heating-deadband, outside-
+//     window, room at target, or sensor stale. New `getStateReason(state,
+//     haData)` inspects the same inputs the YAML priority chain uses and
+//     returns the dominant live reason. Used by:
+//       - Header card subtitle (under the main state pill)
+//       - Priority Chain collapsed-view subtitle
+//     Examples of what you'll see now (vs the old static text):
+//       standby_night + heat deadband:  "Heating deadband · 21.5°C — resumes below 21.5°C"
+//       standby_night + outside window: "Outside heating window (19:00–07:00) · heat paused"
+//       standby_night + room at target: "Room at target · 22.1°C ≥ 22.0°C · heat off"
+//       standby_night + grid expensive: "Price 18.0c above breakeven 14.2c · unprofitable"
+//       heating_boost manual:           "Manual boost · 38m remaining · 810W"
+//       heating_boost auto:             "Cold catch-up · 19.4°C < 20.0°C floor · 810W"
+//       heating_hold:                   "Maintain · 21.3°C → 22.0°C target · 425W"
+//       emergency_hot:                  "Room 24.7°C (raw) ≥ 24.5°C hard ceiling"
+//       grid_mining:                    "Price 8.2c < breakeven 11.5c · profitable"
+//     `boostActive` + `boostRemainMin` hoisted from inside the boost button
+//     to the App-level haData so the reason engine can distinguish manual
+//     from auto heating_boost (both resolve to mining_state == heating_boost).
+//     Chart tooltip kept using `m.label` only — no historical reason.
+//
+// v27: timeline removal + manual heat boost + chain collapse + cleanup.
+//   (1) HEAT BOOST button on the top strip. Press to start a 45-min 810W
+//       boost (manual override of the heating thermostat). Press again to
+//       cancel. Auto-cancels on emergency_hot (room ≥24.5°C). Disabled
+//       when HEAT toggle is off. Reads countdown from timer.avalon_boost
+//       (HA timer entity, restore:false). Pairs with v6.7 YAML.
+//   (2) REFRESH BE button on the top strip. Promotes the manual breakeven
+//       refresh that was previously buried inside the System Health card
+//       up to a one-tap action.
+//   (3) Timeline strip removed entirely — scrub bar, Play button, LIVE
+//       pill, the timelineIdx/playing state hooks, the playback useEffect
+//       loop, and every `tp ? scrubbed : live` ternary that switched
+//       between modes. Single source of truth: live values only. The 24h
+//       chart still fetches history for the line plot, just no scrubbing.
+//   (4) Decision Priority Chain collapsed by default — shows just the
+//       single firing row with its STATE_META label/color/icon. Tap to
+//       expand the full 14-stage chain for debugging. Same UX pattern as
+//       the System Health card.
+//   (5) LIVE pill function moved into the System Health card as a new
+//       "Dashboard ⇄ HA (WebSocket)" row. Same signal, less screen real
+//       estate dedicated to a steady-green indicator.
+//   (6) localStorage bedroom-temp persistence layer removed (lastValidTemp
+//       useRef, the hydration useEffect, and the save-on-update branch).
+//       Now redundant: sensor.bedroom_temp_cached is the HA-backed SSOT
+//       and already survives HA restart via `restore: true`.
+//   (7) Selective changelog trim — kept load-bearing decisions (v18 "stop
+//       lying" header policy, v22 effective-sensor reads, v23 4-state
+//       miner badge, v25 collapsible health card, v26 priority chain
+//       rewrite), dropped cosmetic per-version cruft.
+//   Solar logic preserved untouched — auto_solar OFF at Five Dock for
+//   bedroom-heater duty, returns to ON in summer for curtailment.
+//
+// v26.1: Shelly migration cleanup — "Aqara" labels generalised to
+//        "temp sensor" / "Bedroom temp sensor" so the panel labels match
+//        whatever sensor the YAML is sourcing. Logic unchanged.
+// v26: priority-chain rewrite + dead-variable cleanup.
+//   - PriorityChain panel now matches v6.5.1 thresholds:
+//     row 4 "Room hot ≥ 24.5°C" (was 23); row 6 "Heat boost (room <
+//     target - 2)" with 810W fast warm; row 7 "Heat hold (room <
+//     target)" as the primary heating mode at 425W with resume at
+//     target - 0.5. "from-heat only" qualifier removed (v6.4 quirk).
+//   - Removed dead vars from the deleted-in-v25 BTC card: liveBtc,
+//     liveNetHash, cgAgeMs, mpAgeMs, and the supporting useRefs
+//     (lastValidBtc, lastValidNetHash, lastCgLiveTs, lastMpLiveTs)
+//     and the broken old-name attribute reads (mempool_live /
+//     coingecko_live — v6.5 uses mempool_ok / coingecko_ok via the
+//     System Health card).
+// v25: card cleanup + daily-breakeven UI + bedroom display rework.
+//   - Removed BTC Breakeven card (now background-only; surfaced via the
+//     System Health card) and Solar 3-min card (value still on the chart).
+//     Top row: 5 cards -> 3 (Amber Price, Mining Today, Bedroom).
+//   - Bedroom card: always shows the last reading from
+//     sensor.bedroom_temp_cached — never blank. Single pill, colour by
+//     reading age: green <1h, orange 1-2h, red >2h. The old —°C-when-
+//     stale behaviour and the contradictory "CACHED 67m / no value" pill
+//     are both gone.
+//   - Chart: BE Mining line removed; single BE Night threshold as a
+//     light-blue dashed line. Amber price below it = miner runs.
+//   - New System Health card (bottom, collapsed by default): click to
+//     expand API/sensor reachability + breakeven freshness, plus a
+//     "Refresh Breakeven Now" button wired to input_button.update_
+//     breakeven_now. Diagnostic surface, not a day-to-day panel.
+// v24: visual cleanup — removed Mining Today mini-row + Bedroom subtitle.
+//        (1) Mining Today card — the "☀ Xh · ⚡ Yh" mini-row underneath
+//            the hours total. The donut + legend already convey source
+//            split; the mini-row was a duplicate read.
+//        (2) Bedroom card — the "🔥 BOOST · 810W" / "♨️ HOLD · 425W" /
+//            "idle · waiting on window/price" subtitle under the slider.
+//            The work-mode pill in the header already shows current state.
+// v23: three fixes for misleading display during normal standby.
+//   (1) Miner API badge moved out of BTC Breakeven card (where it sat
+//       next to CoinGecko/mempool badges and looked like a breakeven
+//       data source — it isn't) and into the header next to the
+//       work-mode pill. Topically correct: miner-status indicators
+//       live with miner state, not with breakeven calc inputs.
+//   (2) Miner badge re-spec'd from 3-state to 4-state with clearer
+//       semantics:
+//         Hashing     (green)  — power_w >= 50 AND hashrate > 1
+//         Standby     (grey)   — off because state machine wants it off
+//                                (mining_state is a standby_* variant)
+//         Stuck?      (yellow) — API up, off, but state machine wants
+//                                the miner running. Actual problem case.
+//         Unreachable (red)    — cgminer.py can't talk to :4028
+//       Pre-v23 lumped Standby and Stuck? into one orange state, which
+//       fired constantly during normal idle periods.
+//   (3) Priority chain simulation: Enphase availability now gated on
+//       solarToggle, mirroring YAML. Was lighting row 2 ("Inputs
+//       available → unavailable") whenever Enphase was down even with
+//       auto_solar OFF, where YAML doesn't care. Cosmetic only (actual
+//       sensor.mining_state was correct, dashboard sim was wrong) but
+//       caused confusing "why is everything red" moments.
+// v22: dashboard reads effective sensors for live display (so cards stop
+//      lying during source blips). Pre-v22, the bedroom card read raw
+//      sensor.bedroom_temp_5min_average and the amber card read raw
+//      sensor.amber_general_price — both went `—` during source dropouts
+//      even though the YAML state machine had perfectly good cached values
+//      via the v6.3/v6.4 effective sensors. Fix:
+//        - Live displayed value reads from sensor.bedroom_temp_effective
+//          and sensor.amber_price_effective (live OR cached up to 15-30 min)
+//        - API health badges (Temp, Amber API) keep reading the RAW
+//          entities so they still show "the upstream is down right now"
+//          honestly. Same for history fetches — chart reflects actual API
+//          values, not cached substitutes.
+//        - New CACHED pills on both cards: appear only when is_stale=true,
+//          show cache age in minutes. Tells you at a glance "the value
+//          shown is real but stale by N minutes" vs the API badge which
+//          tells you "the upstream itself is currently up/down".
+//      Net effect: the screen now matches what the miner is actually
+//      doing during blips, instead of contradicting it.
+// v21: time-weighted grid renewables in Mining Today donut. Pre-v21 the
+//      donut treated all grid+heat minutes as 0% renewable, which was
+//      misleading on heat-only nights at locations without onsite solar
+//      Amber publishes the grid renewable mix per
+//      5-min interval, so we can attribute grid-sourced consumption
+//      proportionally. Per-bucket: bucket_minutes * amber_renew_pct
+//      contributes to the Renewable slice; the rest stays Grid. Solar
+//      mining is still 100% renewable. Heat (inner ring) unchanged —
+//      that's about purpose, not source. Adds amber_renewables to the
+//      history fetch and stores per-bucket in the chart data.
+// v20: defence-in-depth fix for stale-online ghost telemetry.
+//      Pre-v20: `liveMinerOnline` trusted `miner_stats.online` straight from
+//      cgminer.py. When miner softoff'd, MHS 5m (5-min rolling avg hashrate)
+//      took ~5 min to decay below 1 TH/s, so `online` stayed true while
+//      power_w had already dropped to ~2W. Header rendered ghost hashrate
+//      (stale avg), real power (2W), and a meaningless efficiency derived
+//      from dividing them. Work-mode pill also stayed lit ("Night Mode")
+//      while target-state pill said "Heat Boost" — two pills disagreeing
+//      because one read actual (lagged), one read target.
+//      Fix: AND a power_w >= 50 check into liveMinerOnline. Power is
+//      instant truth; hashrate is lagged. Both pills now correctly drop
+//      to "Off" / em-dash within one poll cycle of softoff.
+//      Canonical fix is also in cgminer.py v3 (online requires power_w).
+//      Dashboard keeps the local check as defence-in-depth — protects
+//      against any future cgminer.py regression or 3rd-party stat source.
+// v17: consolidated heating UI — Bedroom card promoted into status row with
+//      inline target slider; deleted 3-card heating row and settings accordion.
+//      Inherits v16.2 entity-age badge fix.
+// v18: stop lying about miner state. Header stats (hashrate/power/efficiency)
+//      now read sensor.avalon_miner_stats directly instead of the mining_breakeven
+//      attributes, which are nameplate fallbacks by design and were being
+//      rendered as if they were live telemetry. Em-dash shown when offline.
+//      Miner API badge now 3-state: green=hashing, orange="API up · 0 hash"
+//      (firmware reachable but chips silent), red=offline. Requires
+//      avalon_cgminer.py v2 which exposes `api_reachable` separately from
+//      `online` (online now means actually hashing, not just socket-open).
+//      Paired with YAML v6.2 restart watchdog — conditions-on-but-power-zero
+//      re-asserts avalon_on every 10 min, rate-limited, 3-strike notification.
+// v19: (1) Bedroom temp caching now persists across page reloads via
+//      localStorage (key: avalon_bedroom_last). In-memory ref alone died on
+//      every iframe remount / browser refresh — caused the "often blank"
+//      bedroom reading after HA reloads or fresh dashboard opens.
+//      (2) Mining Today card rebuilt as concentric donut: outer ring source
+//      (renewable green / grid orange), inner ring heat-only red. Legend
+//      replaces progress bar + weighted-renew stat. Also fixes silent bug
+//      where heating_boost/heating_hold minutes were missing from miningHours
+//      entirely — now counted toward both total and as the inner red arc.
+//      (3) BTC Breakeven "Live miner performance / Miner offline" footer
+//      removed. Header em-dash + Miner API badge already communicate state.
+// =============================================================================
+
+const HA_URL   = "";
+const HA_TOKEN = "YOUR_HA_TOKEN_HERE";
+
+const { useState, useEffect, useRef, useMemo } = React;
+const { ComposedChart, Area, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, ReferenceLine, ReferenceArea } = Recharts;
+
+// --- Color palette — deep navy + cyan glassmorphism (inspired by 256 Foundation hashdash) ---
+// v30.1: self-reporting version. Shown as a small pill in the header so
+// you can tell at a glance which version is actually deployed (without
+// View Source or checking the browser tab title). Paired with
+// sensor.mining_state.attributes.yaml_version so both halves of the
+// system identify themselves visibly.
+// v32: LCD control + master toggles relocated to Settings.
+//   - New "Display" toggle in the Settings tab. Flips input_boolean.avalon_lcd
+//     (the screen on/off PREFERENCE). The YAML (v6.11) applies it to the miner
+//     immediately and re-applies on every wake-from-standby — the firmware
+//     resets the LCD to default-on each evening, so a one-shot never holds.
+//     Set it OFF once and it stays blanked. ON = screen on, OFF = blanked.
+//   - AUTO / HEAT / SOLAR master toggles moved off the top control strip into
+//     the Settings tab (grouped above the tunable sliders). HEAT BOOST stays
+//     on the strip as the one day-to-day action.
+const DASHBOARD_VERSION = "v32";
+
+const C = {
+  bg:           "#0a1224",
+  card:         "rgba(255,255,255,0.028)",
+  cardBorder:   "rgba(255,255,255,0.075)",
+  cardInner:    "rgba(255,255,255,0.018)",
+  text:         "#e8eef8",
+  textDim:      "#8a9bb4",
+  textMuted:    "#566275",
+  heading:      "#ffffff",
+
+  // Primary UI accent — cyan/sky
+  accent:       "#5dd0e8",
+  accentSoft:   "rgba(93,208,232,0.14)",
+
+  // Functional colors — solar literally amber, breakeven purple, etc.
+  gold:         "#f0a030",   // solar
+  orange:       "#e89048",   // amber price
+  green:        "#5ee08e",   // grid mining / online
+  purple:       "#b890f0",   // breakeven mining
+  blue:         "#5dd0e8",   // alias for cyan accent
+  red:          "#ff5470",   // emergency
+  cyan:         "#30e0e8",   // negative price
+  nightGreen:   "#a0c860",
+  nightBlue:    "#6098d8",
+  pink:         "#e07898",   // power line
+  heatOrange:   "#ff6b35",   // heating_mode — warm, distinct from red/gold
+
+  // --- v19 Mining Today donut-only palette ---
+  donutRenew:   "#50dc8c",   // outer ring renewable (approved mockup)
+  donutGrid:    "#f89830",   // outer ring grid (approved mockup)
+  donutHeat:    "#e83e5c",   // inner ring heat arc (approved mockup)
+  donutTrack:   "rgba(255,255,255,0.04)", // empty ring background
+
+  gridLine:     "rgba(255,255,255,0.045)",
+};
+
+const ENTITIES = {
+  solar_avg:        "sensor.solar_power_3min_average",
+  solar_raw:        "sensor.envoy_YOUR_ENPHASE_SERIAL_current_power_production",
+  amber_price:      "sensor.amber_general_price",
+  amber_price_eff:  "sensor.amber_price_effective",     // v22: live-or-cached SSOT
+  amber_renewables: "sensor.amber_renewables",
+  amber_spike:      "binary_sensor.amber_price_spike",
+  spike_forecast:   "binary_sensor.amber_spike_forecast_12hr",
+  conditions_met:   "binary_sensor.mining_conditions_met",
+  master_toggle:    "input_boolean.avalon_auto_mining",
+  breakeven:        "sensor.mining_breakeven",
+  breakeven_night:  "sensor.mining_breakeven_night",
+  bitcoin_network:  "sensor.bitcoin_network",
+  mining_state:     "sensor.mining_state",
+  miner_stats:      "sensor.avalon_miner_stats",
+  mining_renew_pct: "sensor.mining_renewables_pct",
+  power_draw:       "sensor.avalon_power_draw",
+  // --- Heating (v6 simplified — one slider) ---
+  bedroom_temp:     "sensor.bedroom_temp_5min_average",
+  bedroom_temp_cached: "sensor.bedroom_temp_cached",   // v25: persistent last-good-value cache
+  bedroom_temp_eff: "sensor.bedroom_temp_effective",    // v22: live-or-cached SSOT
+  bedroom_temp_raw: "sensor.bedroom_temp",
+  heating_cond:     "binary_sensor.heating_conditions_met",
+  heating_toggle:   "input_boolean.avalon_auto_heating",
+  solar_toggle:     "input_boolean.avalon_auto_solar",
+  h_target:         "input_number.heating_target",
+  // v31: tunable thresholds (paired with YAML v6.10)
+  h_boost_offset:   "input_number.heating_boost_offset",
+  h_off_offset:     "input_number.heating_off_offset",
+  h_window_start:   "input_number.heating_window_start",
+  h_window_end:     "input_number.heating_window_end",
+  h_price_ceiling:  "input_number.heating_price_ceiling_c",
+  boost_duration:   "input_number.boost_duration_min",
+  breakeven_button: "input_button.update_breakeven_now",   // v25: manual breakeven refresh
+  boost_now:        "input_boolean.avalon_boost_now",      // v27: manual heat boost flag
+  lcd_pref:         "input_boolean.avalon_lcd",            // v32: Display on/off preference (YAML re-applies on wake)
+  boost_timer:      "timer.avalon_boost",                  // v27: 45min boost countdown
+  // --- v6.1: sun elevation (Option B standby_cloud fallback when solar off) ---
+  sun:              "sun.sun",
+};
+const WATCHED_IDS = new Set(Object.values(ENTITIES));
+
+class HAConnection {
+  constructor(url,token){this.url=url.replace(/\/$/,"");this.token=token;this.ws=null;this.msgId=1;this.entities={};this.listeners=new Set();this.connected=false;this.error=null;this.pendingCallbacks={};this.reconnectTimer=null;}
+  connect(){
+    if(this.ws)return;const wsUrl=(this.url||window.location.origin).replace("http","ws")+"/api/websocket";
+    try{this.ws=new WebSocket(wsUrl);}catch(e){this.error="Invalid URL";this._notify();return;}
+    this.ws.onopen=()=>{this.error=null;};
+    this.ws.onmessage=(event)=>{const msg=JSON.parse(event.data);
+      if(msg.type==="auth_required")this.ws.send(JSON.stringify({type:"auth",access_token:this.token}));
+      else if(msg.type==="auth_ok"){this.connected=true;this.error=null;this._notify();this._send({type:"get_states"},r=>{if(r){r.forEach(e=>{if(WATCHED_IDS.has(e.entity_id))this.entities[e.entity_id]=e;});this._notify();}});this._send({type:"subscribe_events",event_type:"state_changed"});}
+      else if(msg.type==="auth_invalid"){this.error="Invalid token";this.connected=false;this._notify();}
+      else if(msg.type==="event"&&msg.event?.event_type==="state_changed"){const d=msg.event.data;if(d?.new_state&&WATCHED_IDS.has(d.entity_id)){this.entities[d.entity_id]=d.new_state;this._notify();}}
+      else if(msg.type==="result"&&msg.id&&this.pendingCallbacks[msg.id]){this.pendingCallbacks[msg.id](msg.result);delete this.pendingCallbacks[msg.id];}};
+    this.ws.onclose=()=>{this.connected=false;this.ws=null;this._notify();this.reconnectTimer=setTimeout(()=>this.connect(),5000);};
+    this.ws.onerror=()=>{this.error="Connection failed";this._notify();};
+  }
+  _send(p,cb){const id=this.msgId++;if(cb)this.pendingCallbacks[id]=cb;this.ws?.send(JSON.stringify({id,...p}));return id;}
+  _notify(){this.listeners.forEach(fn=>fn());}
+  subscribe(fn){this.listeners.add(fn);return()=>this.listeners.delete(fn);}
+  callService(d,s,data){this._send({type:"call_service",domain:d,service:s,service_data:data});}
+  async fetchHistory(entityId,startTime){try{const base=this.url||window.location.origin;const r=await fetch(`${base}/api/history/period/${startTime.toISOString()}?filter_entity_id=${entityId}&minimal_response&no_attributes`,{headers:{Authorization:`Bearer ${this.token}`,"Content-Type":"application/json"}});if(!r.ok)return[];const d=await r.json();return d?.[0]||[];}catch(e){return[];}}
+}
+let haConn=null;
+function getConn(){if(!haConn){haConn=new HAConnection(HA_URL,HA_TOKEN);haConn.connect();}return haConn;}
+function useHA(){const[,fu]=useState(0);const cr=useRef(null);useEffect(()=>{const c=getConn();cr.current=c;const u=c.subscribe(()=>fu(n=>n+1));return u;},[]);const c=cr.current||getConn();return{entities:c.entities,connected:c.connected,error:c.error,callService:(d,s,data)=>c.callService(d,s,data),fetchHistory:(e,s)=>c.fetchHistory(e,s)};}
+function eF(ents,id,fb=0){const e=ents[id];if(!e||e.state==="unavailable"||e.state==="unknown")return fb;const n=parseFloat(e.state);return isNaN(n)?fb:n;}
+function eB(ents,id){return ents[id]?.state==="on";}
+function eV(ents,id,fb=null){const e=ents[id];if(!e||e.state==="unavailable"||e.state==="unknown")return fb;return e.state;}
+function eA(ents,id,a,fb=null){return ents[id]?.attributes?.[a]??fb;}
+function isAvailable(ents,id){const e=ents[id];return e&&e.state!=="unavailable"&&e.state!=="unknown";}
+
+const STATE_META = {
+  master_off:{label:"Master Off",color:"#6a6460",icon:"⏻",desc:"Automation disabled"},
+  emergency:{label:"Emergency",color:C.red,icon:"🚨",desc:"Price spike — instant shutdown"},
+  emergency_hot:{label:"Room Hot",color:"#d03030",icon:"🌡️",desc:"Bedroom ≥23°C — miner refused"},
+  negative_mining:{label:"Negative $",color:C.cyan,icon:"💰",desc:"Grid paying you to mine"},
+  heating_boost:{label:"Heat Boost",color:C.heatOrange,icon:"🔥",desc:"Room below target — 810W fast warm"},
+  heating_hold:{label:"Heat Hold",color:"#c85a28",icon:"♨️",desc:"Hold band — 425W gentle maintain"},
+  solar_spike_guard:{label:"Solar Guard",color:"#d09020",icon:"🛡️",desc:"Solar mining (spike day)"},
+  solar_mining:{label:"Solar Mining",color:C.gold,icon:"☀️",desc:"Mining on free solar"},
+  solar_night:{label:"Solar Night Mode",color:C.nightGreen,icon:"🌅",desc:"Twilight — night mode on solar"},
+  grid_mining:{label:"Grid Mining",color:C.green,icon:"⚡",desc:"Grid below breakeven"},
+  night_grid_mining:{label:"Grid Night Mode",color:C.nightBlue,icon:"🌙",desc:"Night mode on cheap grid"},
+  standby_cloud:{label:"Standby Cloud",color:C.blue,icon:"☁️",desc:"Solar below threshold"},
+  standby_night:{label:"Standby Night",color:"#484440",icon:"🌙",desc:"Grid too expensive"},
+};
+
+// v28: DYNAMIC STATE REASON ENGINE
+// =============================================================================
+// `STATE_META[state].desc` is a static fallback. This function returns the
+// REAL reason the system is in `state` right now, derived from live haData.
+// Used by the header subtitle and the collapsed Priority Chain row.
+//
+// Why this exists: the old static `desc` made `standby_night` always say
+// "Grid too expensive", but that state is a CATCH-ALL — it fires for
+// heating deadband, outside-window, target reached, no profitable mining,
+// and more. The static text was actively misleading. This engine inspects
+// the same inputs the YAML priority chain uses and returns the dominant
+// reason.
+//
+// Returned strings:
+//   - Lead with the WHY (verb-phrase or comparison), then the numbers
+//   - Cents for prices, °C for temp, kW for solar
+//   - <=70 chars to fit the subtitle row on mobile without truncation
+//
+// Falls back to STATE_META[state].desc if the state is unknown or live
+// data is missing for the dynamic branches.
+// =============================================================================
+function getStateReason(state, data) {
+  if (!data) return STATE_META[state]?.desc || "";
+  const {
+    masterToggle, heatingToggle, solarToggle,
+    price, solar, bedroomTemp,
+    spikeNow, spikeForcast, breakeven, beNight,
+    hTarget, boostActive, boostRemainMin, tempIsStale, inputsOk
+  } = data;
+  const target = (hTarget != null && !isNaN(hTarget)) ? hTarget : 18.5;
+  // v29: 3-band thermostat thresholds (mirrors YAML v6.8)
+  const boostThreshold = target - 0.1;  // below → boost 810W
+  const offThreshold   = target + 0.2;  // above → off (room overshot)
+  const hour = new Date().getHours();
+  const inHeatWindow = (hour >= 19) || (hour < 7);
+  // v31: safeTempStr collapses to plain tempStr now that smoothing is gone.
+  const tempStr = bedroomTemp != null ? `${bedroomTemp.toFixed(1)}°C` : "—";
+
+  switch (state) {
+    case "master_off":
+      return `Auto ${masterToggle?"on":"OFF"} · Heat ${heatingToggle?"on":"OFF"} · Solar ${solarToggle?"on":"OFF"}`;
+
+    case "emergency":
+      if (spikeNow) return `Spike NOW · instant shutdown`;
+      return `Price ${price.toFixed(1)}c ≥ 30c spike ceiling`;
+
+    case "emergency_hot":
+      return `Room ${tempStr} ≥ 24.5°C hard ceiling`;
+
+    case "negative_mining":
+      return `Price ${price.toFixed(1)}c — grid paying you to mine`;
+
+    case "heating_boost":
+      // Two distinct entry paths: manual button or auto sub-threshold.
+      // priority 6 (manual) wins over priority 7 (heat_sub == boost), so
+      // when boost_now is on we describe it as manual regardless.
+      if (boostActive) {
+        return boostRemainMin != null
+          ? `Manual boost · ${boostRemainMin}m remaining · 810W`
+          : `Manual boost · 810W full power`;
+      }
+      // v29: boost is the default heat mode now (target − 0.1 threshold)
+      return bedroomTemp != null
+        ? `Climbing · ${tempStr} < ${boostThreshold.toFixed(1)}°C · 810W`
+        : `Climbing to target · 810W`;
+
+    case "heating_hold":
+      // v29: hold band is target − 0.1 to target + 0.2 (0.3°C wide, around target)
+      return bedroomTemp != null
+        ? `Maintain · ${tempStr} in ${boostThreshold.toFixed(1)}–${offThreshold.toFixed(1)}°C band · 425W`
+        : `Maintain at target · 425W`;
+
+    case "solar_spike_guard":
+      return `Pre-spike load shift · solar ${solar.toFixed(2)}kW`;
+
+    case "solar_mining": {
+      const sT = spikeForcast ? 0.9 : 0.6;
+      return `Solar ${solar.toFixed(2)}kW ≥ ${sT.toFixed(1)}kW · free energy`;
+    }
+
+    case "solar_night":
+      return `Solar twilight · ${solar.toFixed(2)}kW · 425W night mode`;
+
+    case "grid_mining":
+      return breakeven != null
+        ? `Price ${price.toFixed(1)}c < breakeven ${breakeven.toFixed(1)}c · profitable`
+        : `Grid below breakeven`;
+
+    case "night_grid_mining":
+      return beNight != null
+        ? `Price ${price.toFixed(1)}c < night BE ${beNight.toFixed(1)}c · 425W`
+        : `Night mode on cheap grid · 425W`;
+
+    case "standby_cloud":
+      return (solar != null && solar < 0.6)
+        ? `Daytime · solar ${solar.toFixed(2)}kW < 0.6kW threshold`
+        : `Daytime · awaiting solar`;
+
+    case "standby_night": {
+      // Catch-all. Figure out which condition is actually blocking action.
+      // Priority order: most immediate blocker first.
+
+      // Master toggles off → master_off would fire first, but if for some
+      // reason we land here with only HEAT off and Auto off too:
+      if (!masterToggle && !heatingToggle && !solarToggle) {
+        return `All three toggles off`;
+      }
+
+      // Heating reasons (when HEAT is the user's primary intent)
+      if (heatingToggle) {
+        if (!inHeatWindow) {
+          return `Outside heating window (19:00–07:00) · heat paused`;
+        }
+        if (tempIsStale) {
+          return `Bedroom sensor stale · heating paused for safety`;
+        }
+        if (bedroomTemp != null) {
+          // v29: with 3-band thermostat, the only way standby_night fires
+          // for heating reasons is if temp is at/above off_threshold OR
+          // the heat-side price ceiling is hit. There's no "deadband" any
+          // more — if you're below target you're heating.
+          if (bedroomTemp >= offThreshold) {
+            return `Room above target · ${tempStr} ≥ ${offThreshold.toFixed(1)}°C · cooling`;
+          }
+          // Heat-side price ceiling (per heating_conditions_met) = 25c live
+          if (price >= 25.0) {
+            return `Heating paused · price ${price.toFixed(1)}c ≥ 25c heat ceiling`;
+          }
+          // If we're here, heat-side gave up but heat should fire — likely
+          // a sub-state we haven't enumerated. Fall through.
+        }
+      }
+
+      // Mining reasons (Auto on, looking for profitable grid window)
+      if (masterToggle && breakeven != null) {
+        // Spike already would have fired priority 3. So we're below 30c.
+        // Hyster: grid_start = mining_be * 0.9. So we land here if price
+        // is at/above grid_start.
+        const gridStart = breakeven * 0.9;
+        if (price >= gridStart) {
+          // Also factor in night BE if it's higher
+          const refBE = (beNight != null && beNight > breakeven) ? beNight : breakeven;
+          const beLabel = (beNight != null && beNight > breakeven) ? "night BE" : "breakeven";
+          return `Price ${price.toFixed(1)}c above ${beLabel} ${refBE.toFixed(1)}c · unprofitable`;
+        }
+      }
+
+      // Solar would have shown standby_cloud during daytime if it failed
+      // the threshold, so reaching standby_night with solarToggle on means
+      // it's night. Solar inactive at night is the design.
+
+      // Generic catch-all (rare)
+      if (!inputsOk) return `One or more inputs unavailable · forced standby`;
+      return `Idle · no profitable mode active`;
+    }
+
+    default:
+      return STATE_META[state]?.desc || "";
+  }
+}
+
+const MINING_STATES=new Set(["solar_mining","solar_spike_guard","grid_mining","negative_mining","heating_boost"]);
+const NIGHT_STATES=new Set(["solar_night","night_grid_mining","heating_hold"]);
+const ALL_ACTIVE=new Set([...MINING_STATES,...NIGHT_STATES]);
+// v23: states where the miner is correctly OFF — used by the 4-state
+// Miner badge to differentiate "off by design" (grey) from "should be
+// on but isn't" (yellow). emergency_hot and emergency are deliberate
+// shutdowns, so they count as off-by-design.
+const STANDBY_BY_DESIGN_STATES=new Set([
+  "master_off","standby_night","standby_cloud","emergency","emergency_hot"
+]);
+const SOLAR_STATES=new Set(["solar_mining","solar_spike_guard","solar_night"]);
+// v19: heating counts as mining time — was missing from miningHours entirely in v18
+const HEATING_STATES=new Set(["heating_boost","heating_hold"]);
+const GRID_ONLY_STATES=new Set(["grid_mining","night_grid_mining","negative_mining"]);
+
+// Work mode display — maps CGMiner work_mode int to display
+const WORK_MODES = {
+  1: {label:"Mining Mode",icon:"⛏️",color:"#f0a030",desc:"Full power ~810W"},
+  2: {label:"Night Mode",icon:"🌙",color:"#5898b8",desc:"Low power ~425W"},
+  0: {label:"Heating",icon:"🔥",color:"#e04050",desc:"Heat mode ~810W"},
+  3: {label:"Eco Heat",icon:"♨️",color:"#d06878",desc:"Eco heating"},
+  off: {label:"Off",icon:"⏻",color:"#5e564c",desc:"Miner stopped"},
+};
+// Derive work mode from mining state (for timeline)
+function stateToWorkMode(st){
+  if(MINING_STATES.has(st)) return 1;
+  if(NIGHT_STATES.has(st)) return 2;
+  return "off";
+}
+
+function buildChartData(solarH,priceH,breakevenH,beNightH,stateH,powerH,renewH){
+  const now=new Date(),sod=new Date(now.getFullYear(),now.getMonth(),now.getDate()),data=[];
+  let lastGoodBE=0,lastGoodBEN=0;
+  for(let i=0;i<288;i++){
+    const t=new Date(sod.getTime()+i*5*60000);if(t>now)break;
+    const ts=`${String(t.getHours()).padStart(2,"0")}:${String(t.getMinutes()).padStart(2,"0")}`;
+    const state=findS(stateH,t,"standby_night");
+    const powerW=findN(powerH,t,0);
+    let be=Math.round(findN(breakevenH,t,0)*100)/100;
+    if(be>0)lastGoodBE=be;else be=lastGoodBE;
+    let ben=Math.round(findN(beNightH,t,0)*100)/100;
+    if(ben>0)lastGoodBEN=ben;else ben=lastGoodBEN;
+    // v21: per-bucket grid renewables (0-100). Default 0 if Amber hasn't
+    // reported yet at the start of day; missing buckets just don't contribute
+    // to the renewable slice rather than fabricating a value.
+    const renew=Math.max(0,Math.min(100,Math.round(findN(renewH,t,0))));
+    data.push({time:ts,solar:Math.round(findN(solarH,t,0)*100)/100,price:Math.round(findN(priceH,t,0)*100*10)/10,breakeven:be,beNight:ben,power:Math.round(powerW)/1000,powerW:Math.round(powerW),state,renew,threshold:state==="solar_spike_guard"?0.9:0.6});
+  }
+  return data;
+}
+function findN(h,t,fb){if(!h?.length)return fb;const ms=t.getTime();let b=null;for(const e of h){if(new Date(e.last_changed||e.last_updated).getTime()<=ms)b=e;else break;}if(!b)return fb;const n=parseFloat(b.state);return isNaN(n)?fb:n;}
+function findS(h,t,fb){if(!h?.length)return fb;const ms=t.getTime();let b=null;for(const e of h){if(new Date(e.last_changed||e.last_updated).getTime()<=ms)b=e;else break;}if(!b||b.state==="unavailable"||b.state==="unknown")return fb;return b.state;}
+
+const ChartTooltip=({active,payload})=>{if(!active||!payload?.length)return null;const d=payload[0]?.payload;if(!d)return null;const m=STATE_META[d.state]||STATE_META.standby_night;
+  return(<div style={{background:"rgba(18,16,13,0.97)",border:`1px solid ${m.color}55`,borderRadius:10,padding:"12px 16px",fontFamily:"'IBM Plex Mono',monospace",fontSize:11,minWidth:210,boxShadow:`0 8px 32px rgba(0,0,0,0.5), 0 0 1px rgba(240,160,48,0.15), inset 0 1px 0 rgba(240,160,48,0.04)`}}>
+    <div style={{color:C.textDim,marginBottom:8,fontWeight:600,letterSpacing:"0.06em",fontSize:10}}>{d.time}</div>
+    {[{l:"Solar",v:`${d.solar} kW`,c:C.gold},{l:"Amber",v:`${d.price} c/kWh`,c:C.orange},{l:"BE Night",v:`${d.beNight} c/kWh`,c:C.nightBlue},{l:"Power",v:`${d.powerW} W`,c:C.pink}].map((r,i)=>(
+      <div key={i} style={{display:"flex",justifyContent:"space-between",marginBottom:3,gap:16}}><span style={{color:`${r.c}bb`}}>{r.l}</span><span style={{color:r.c,fontWeight:600}}>{r.v}</span></div>))}
+    <div style={{marginTop:8,paddingTop:8,borderTop:`1px solid rgba(240,160,48,0.1)`,display:"flex",alignItems:"center",gap:6}}>
+      <span style={{width:8,height:8,borderRadius:"50%",background:m.color,boxShadow:`0 0 10px ${m.color}70`}}/><span style={{color:m.color,fontWeight:600}}>{m.label}</span></div></div>);};
+
+const StateColorLine=({data,height=6})=>{if(!data.length)return null;
+  return(<svg width="100%" height={height} viewBox={`0 0 100 ${height}`} preserveAspectRatio="none" style={{display:"block",borderRadius:3}}>
+    {data.map((d,i)=>{const m=STATE_META[d.state]||STATE_META.standby_night;return <rect key={i} x={(i/data.length)*100} y={0} width={Math.max(0.5,100/data.length)} height={height} fill={m.color} opacity={0.6}/>;})}</svg>);};
+
+const BADGE_GREEN=3*60*1000,BADGE_ORANGE=10*60*1000;
+const BADGE_COLORS={green:{fg:C.green,bg:"rgba(88,200,120,0.08)",br:"rgba(88,200,120,0.18)"},orange:{fg:"#e8a030",bg:"rgba(232,160,48,0.08)",br:"rgba(232,160,48,0.18)"},red:{fg:C.red,bg:"rgba(224,64,80,0.08)",br:"rgba(224,64,80,0.18)"},neutral:{fg:"#7a8696",bg:"rgba(122,134,150,0.08)",br:"rgba(122,134,150,0.20)"}};
+// v23: optional `tone` prop bypasses age-based color selection. Used for
+// states where the "freshness" model doesn't apply — e.g. the miner badge
+// where "off by design" is grey regardless of telemetry age.
+const Badge=({label,ageMs,greenMs=BADGE_GREEN,orangeMs=BADGE_ORANGE,tone})=>{const t=tone||(ageMs===null||ageMs>=orangeMs?"red":ageMs>=greenMs?"orange":"green");const{fg,bg,br}=BADGE_COLORS[t];return(<span style={{display:"inline-flex",alignItems:"center",gap:4,fontSize:8,fontWeight:600,padding:"3px 9px",borderRadius:5,letterSpacing:"0.03em",background:bg,border:`1px solid ${br}`,color:fg}}>
+  <span style={{width:5,height:5,borderRadius:"50%",background:fg,boxShadow:`0 0 4px ${fg}60`}}/>{label}</span>);};
+
+const PriorityChain=({haData})=>{
+  // v30: SINGLE SOURCE OF TRUTH refactor.
+  // The chain is now defined exactly once — in YAML's
+  // `sensor.mining_chain_state.eval` attribute (re-published on
+  // `sensor.mining_state.priority_chain`). Each row arrives pre-evaluated:
+  //   { id, label, cond, result_state, result_label, condition, fired, disabled }
+  // No more local condition simulation. When the YAML thermostat or
+  // price thresholds change, this panel updates automatically.
+  //
+  // Row 4 (hot ceiling) augments the YAML's cond with a raw-vs-smoothed
+  // divergence line when the v6.7.1 lag indicator fires — that's a
+  // dashboard-side diagnostic that the YAML helper doesn't need to know
+  // about. Everything else renders straight from the attribute.
+  const chain = Array.isArray(haData.priorityChain) ? haData.priorityChain : [];
+  const {bedroomTemp, heatingToggle} = haData;
+
+  if (chain.length === 0) {
+    return (<div style={{fontSize:10,color:C.textMuted,padding:"8px 10px",fontFamily:"'IBM Plex Mono',monospace"}}>
+      Waiting for sensor.mining_state.priority_chain (HA may be reloading)...
+    </div>);
+  }
+
+  return(<div style={{display:"flex",flexDirection:"column",gap:1}}>
+    {chain.map((r,i)=>{
+      const iF = r.fired === true;
+      // Rows ABOVE the firing one would have fired if their condition were
+      // true. `condition` is the row's standalone evaluation — true means
+      // "this rule's condition is met right now". A row can have
+      // condition:true but fired:false only if a higher-priority row also
+      // matched — that's the "would have fired" indicator (✓).
+      const firingIdx = chain.findIndex(x => x.fired === true);
+      const iP = firingIdx >= 0 && i < firingIdx && r.condition === true;
+      const m = r.result_state ? STATE_META[r.result_state] : null;
+      const rc = r.disabled ? C.textMuted : iF ? (m?.color||C.accent) : iP ? "rgba(255,255,255,0.18)" : C.textMuted;
+
+      // v31: row-4 lag diagnostic gone — smoothing dropped, no divergence
+      // possible between raw and "smoothed" (effective sensor IS raw).
+      let extra = null;
+
+      return(<div key={r.id} style={{
+        display:"grid", gridTemplateColumns:"20px 1fr auto", alignItems:"center", gap:6,
+        padding:"7px 9px",
+        background: iF ? `${rc}1a` : "transparent",
+        borderRadius:7,
+        borderLeft:`2px solid ${iF?rc:"transparent"}`,
+        opacity: r.disabled ? 0.32 : (iP&&!iF) ? 0.55 : 1,
+      }}>
+        <span style={{
+          width:18, height:18, borderRadius:5,
+          display:"flex", alignItems:"center", justifyContent:"center",
+          fontSize:8, fontWeight:700,
+          background: iF ? `${rc}30` : "rgba(255,255,255,0.03)",
+          border: `1px solid ${iF ? `${rc}66` : "rgba(255,255,255,0.06)"}`,
+          color: iF ? rc : C.textMuted,
+          fontFamily:"'IBM Plex Mono',monospace",
+        }}>{r.disabled?"—":iF?"▶":iP?"✓":r.id}</span>
+        <div>
+          <div style={{fontSize:10,color:iF?C.heading:C.textDim,fontWeight:iF?600:400,letterSpacing:"0.01em"}}>{r.label}</div>
+          <div style={{fontSize:8,color:iF?rc:C.textMuted,fontFamily:"'IBM Plex Mono',monospace",marginTop:1}}>
+            {r.cond}{extra?` · ${extra}`:""}
+          </div>
+        </div>
+        <div style={{
+          fontSize:8, fontFamily:"'IBM Plex Mono',monospace",
+          padding:"2px 6px", borderRadius:4,
+          background: iF ? `${rc}1f` : "transparent",
+          color: iF ? rc : C.textMuted,
+          fontWeight: iF ? 600 : 400,
+          whiteSpace:"nowrap",
+        }}>{r.result_label}</div>
+      </div>);
+    })}
+  </div>);
+};
+
+const SetupScreen=({error})=>(<div style={{minHeight:"100vh",background:C.bg,display:"flex",alignItems:"center",justifyContent:"center",fontFamily:"'IBM Plex Mono',monospace",color:C.text,padding:40}}>
+  <div style={{maxWidth:520,textAlign:"center"}}>
+    <div style={{fontSize:40,marginBottom:20}}>⛏️</div>
+    <h1 style={{fontFamily:"'IBM Plex Sans',sans-serif",fontSize:22,color:C.heading,marginBottom:12}}>Avalon Mining Dashboard</h1>
+    <div style={{fontSize:13,color:C.red,padding:"12px 16px",borderRadius:12,background:"rgba(224,64,80,0.06)",border:"1px solid rgba(224,64,80,0.12)"}}>{error||"Connecting..."}</div>
+  </div></div>);
+
+function App(){
+  const{entities,connected,error,callService,fetchHistory}=useHA();
+  const[historyData,setHistoryData]=useState([]);
+  const[healthOpen,setHealthOpen]=useState(false);   // v25: System Health card expand/collapse
+  const[settingsOpen,setSettingsOpen]=useState(false); // v31: Settings card expand/collapse
+  // v30.2: chainOpen removed — Decision Priority Chain card was removed,
+  // its collapsed-view explanation now lives in the header state pill.
+
+  useEffect(()=>{if(!connected)return;
+    const load=async()=>{const now=new Date(),sod=new Date(now.getFullYear(),now.getMonth(),now.getDate());
+      const[sH,pH,bH,bnH,mH,pwH,rH]=await Promise.all([fetchHistory(ENTITIES.solar_avg,sod),fetchHistory(ENTITIES.amber_price,sod),
+        fetchHistory(ENTITIES.breakeven,sod),fetchHistory(ENTITIES.breakeven_night,sod),fetchHistory(ENTITIES.mining_state,sod),fetchHistory(ENTITIES.power_draw,sod),fetchHistory(ENTITIES.amber_renewables,sod)]);
+      setHistoryData(buildChartData(sH,pH,bH,bnH,mH,pwH,rH));};
+    load();const iv=setInterval(load,60000);return()=>clearInterval(iv);},[connected]);
+
+  // v27: timeline scrubbing + playback loop removed. The 24h chart still
+  // fetches history (above), but there's no "scrub through it" UI anymore.
+
+  // Badge staleness tracking
+  const [tickNow,setTickNow]=useState(Date.now());
+  useEffect(()=>{const t=setInterval(()=>setTickNow(Date.now()),30000);return()=>clearInterval(t);},[]);
+  const lastValidTs=useRef({});
+  // v27 cleanup: removed the localStorage-persistence layer + lastValidTemp ref.
+  // Bedroom temp display now reads sensor.bedroom_temp_cached directly (a
+  // HA-backed trigger sensor with `restore: true`), so the in-browser cache
+  // layer is redundant — the source of truth survives HA restart already.
+  useEffect(()=>{
+    Object.entries(entities).forEach(([id,e])=>{
+      if(e&&e.state!=="unavailable"&&e.state!=="unknown"){
+        const ts=new Date(e.last_updated||e.last_changed).getTime();
+        if(!lastValidTs.current[id]||ts>lastValidTs.current[id])lastValidTs.current[id]=ts;
+      }
+    });
+  },[entities]);
+  // v16.2: fallback to entity's own last_updated when ref hasn't been populated yet.
+  // Fixes red-flash on fresh page load — useEffect that writes lastValidTs runs AFTER
+  // first commit, so badges would read null (→ red) for ~30s until the next tickNow.
+  const entityAgeMs=(id)=>{
+    const ts=lastValidTs.current[id];
+    if(ts)return tickNow-ts;
+    const e=entities[id];
+    if(e&&e.state!=="unavailable"&&e.state!=="unknown"){
+      return tickNow-new Date(e.last_updated||e.last_changed).getTime();
+    }
+    return null;
+  };
+
+  if(!connected&&error)return <SetupScreen error={error}/>;
+  if(!connected)return(<div style={{minHeight:"100vh",background:C.bg,display:"flex",alignItems:"center",justifyContent:"center",fontFamily:"'IBM Plex Mono',monospace",color:C.gold,fontSize:14,opacity:0.6}}>Connecting...</div>);
+
+  const liveSolar=eF(entities,ENTITIES.solar_avg,0);
+  // v22: live displayed price reads the effective sensor (live, else cached
+  // up to 15 min). Raw amber_price still drives the API badge and history.
+  const livePrice=eF(entities,ENTITIES.amber_price_eff,0)*100;
+  const priceIsStale=eA(entities,ENTITIES.amber_price_eff,"is_stale",false);
+  const priceCacheAgeS=eA(entities,ENTITIES.amber_price_eff,"cache_age_s",0);
+  const liveBE=eF(entities,ENTITIES.breakeven,5);
+  const liveBEN=eF(entities,ENTITIES.breakeven_night,5);
+  const liveSpike=eB(entities,ENTITIES.spike_forecast);
+  const liveToggle=eB(entities,ENTITIES.master_toggle);
+  const liveState=eV(entities,ENTITIES.mining_state,"standby_night");
+  const liveThreshold=liveSpike?0.9:0.6;
+
+  // v18: Miner health — two signals, not one.
+  //   api_reachable = cgminer daemon answers on :4028 (socket + parse ok)
+  //   online        = actually producing hash (>1 TH/s avg or >5 TH/s instant)
+  // These can disagree: reachable+offline = stuck miner, needs restart attempt.
+  // v20: AND a power_w gate into the local online check. cgminer.py reports
+  // `online` from hashrate, which lags 5 min on softoff because MHS 5m is a
+  // rolling average. Power_w is instant — drops to ~2W within seconds when
+  // the miner is stopped. Without this gate, the header renders ghost
+  // hashrate (stale 5-min avg) for the entire decay window after softoff,
+  // and the work-mode pill keeps showing the last-set mode. Threshold of 50W
+  // sits comfortably above the controller-board idle draw (~2-5W) and well
+  // below the lowest active-mining mode (night mode ~425W).
+  const liveMinerOnline =
+    eA(entities, ENTITIES.miner_stats, "online", false) &&
+    eA(entities, ENTITIES.miner_stats, "power_w", 0) >= 50;
+  const liveApiReachable=eA(entities,ENTITIES.miner_stats,"api_reachable",false);
+  // v18: header stats read miner_stats directly, not the breakeven sensor.
+  // breakeven.hashrate_ths etc. are NAMEPLATE FALLBACKS when miner is offline
+  // (by design, so the state machine can evaluate "would this be profitable").
+  // Rendering those as live telemetry was the pre-v18 lie.
+  const liveMinerHash=liveMinerOnline?eA(entities,ENTITIES.miner_stats,"hashrate_ths",null):null;
+  const liveMinerPowerW=liveMinerOnline?eA(entities,ENTITIES.miner_stats,"power_w",null):null;
+  const liveMinerEff=liveMinerOnline?eA(entities,ENTITIES.miner_stats,"efficiency_wth",null):null;
+  const liveMinerLive=eA(entities,ENTITIES.breakeven,"miner_live",false);
+  // v26: removed dead BTC/hashrate vars (liveBtc, liveNetHash) and the
+  // CoinGecko/mempool age-tracking (cgAgeMs, mpAgeMs) that powered the
+  // BTC Breakeven card removed in v25. API freshness is now surfaced via
+  // the System Health card using the v6.5 ok-flag attributes.
+  // v23: 4-state Miner badge.
+  //   Hashing     (green)  — power_w >= 50 AND hashrate > 1 (i.e. liveMinerOnline)
+  //   Standby     (grey)   — API up, off, state machine wants it off
+  //   Stuck?      (yellow) — API up, off, state machine wants it on
+  //   Unreachable (red)    — cgminer.py can't talk to the miner
+  // Uses liveState (current real-time mining_state), NOT currentState
+  // — the miner badge always reflects "right now" regardless of where the
+  // user is scrubbed in the timeline.
+  const minerStateWantsOn=!STANDBY_BY_DESIGN_STATES.has(liveState);
+  let minerBadgeLabel, minerBadgeTone, minerBadgeAgeMs;
+  if(liveMinerOnline){
+    minerBadgeLabel="Hashing";
+    minerBadgeTone=null; // green via age (will be fresh)
+    minerBadgeAgeMs=entityAgeMs(ENTITIES.miner_stats);
+  } else if(!liveApiReachable){
+    minerBadgeLabel="Unreachable";
+    minerBadgeTone="red";
+    minerBadgeAgeMs=null;
+  } else if(minerStateWantsOn){
+    minerBadgeLabel="Stuck?";
+    minerBadgeTone="orange";
+    minerBadgeAgeMs=0;
+  } else {
+    minerBadgeLabel="Standby";
+    minerBadgeTone="neutral";
+    minerBadgeAgeMs=0;
+  };
+
+  const liveRenewPct=eF(entities,ENTITIES.mining_renew_pct,0);
+  const liveGridRenew=eF(entities,ENTITIES.amber_renewables,0);
+
+  // v23: only require Enphase availability when auto_solar is ON.
+  // Mirrors YAML mining_state priority 2: `(auto_solar and solar_bad)`.
+  // Without this gate, the priority chain sim falsely flagged row 2 every
+  // time Enphase went red — including periods where
+  // solar is intentionally off and Enphase isn't even used.
+  const _solarToggleNow=eB(entities,ENTITIES.solar_toggle);
+  const enphaseOk=!_solarToggleNow||isAvailable(entities,ENTITIES.solar_raw);
+  const amberOk=isAvailable(entities,ENTITIES.amber_price);
+  const beOk=isAvailable(entities,ENTITIES.breakeven);
+  const beNightOk=isAvailable(entities,ENTITIES.breakeven_night);
+  const inputsOk=enphaseOk&&amberOk&&beOk&&beNightOk;
+  const liveSpikeNow=eB(entities,ENTITIES.amber_spike);
+
+  // --- Heating data (v4) ---
+  const heatingToggle=eB(entities,ENTITIES.heating_toggle);
+  const solarToggle=eB(entities,ENTITIES.solar_toggle);
+  const sunElevation=eA(entities,ENTITIES.sun,"elevation",-90);
+  const heatingFiring=eB(entities,ENTITIES.heating_cond);
+  const heatingSubMode=eA(entities,ENTITIES.heating_cond,"heating_mode","off"); // boost / hold / off / hot
+  // v22: live displayed bedroom temp reads the effective sensor. Falls back
+  // to the legacy localStorage ref ONLY if effective is also unavailable
+  // (>30 min cache stale or never populated). Raw bedroom_temp still drives
+  // the temp sensor API badge so it tells the truth about the upstream.
+  // v25: bedroom temp DISPLAY always shows the last good value, no matter
+  // how old. sensor.bedroom_temp_cached holds it forever (with last_good_ts).
+  // The pill colour communicates age: green <1h, orange 1-2h, red >2h.
+  // Heating LOGIC still uses bedroom_temp_effective (30-min cutoff) — that's
+  // unchanged; this is purely the display read.
+  const bedroomTempCachedRaw=eF(entities,ENTITIES.bedroom_temp_cached,NaN);
+  const bedroomTempEffRaw=eF(entities,ENTITIES.bedroom_temp_eff,NaN);
+  // last_good_ts is a unix timestamp (seconds) on the cached sensor
+  const bedroomLastGoodTs=eA(entities,ENTITIES.bedroom_temp_cached,"last_good_ts",0);
+  const bedroomAgeS=bedroomLastGoodTs>0?Math.max(0,(tickNow/1000)-bedroomLastGoodTs):-1;
+  // Display value: cached (always populated) → effective → legacy localStorage
+  const bedroomTemp=!isNaN(bedroomTempCachedRaw)?bedroomTempCachedRaw
+                   :!isNaN(bedroomTempEffRaw)?bedroomTempEffRaw
+                   :null;
+  // v31: bedroomTempSafety / Lag computation removed — YAML v6.10 dropped
+  // the 5-min smoothing layer entirely, so sensor.bedroom_temp_effective IS
+  // the raw Shelly (with cache fallback for sensor outages). No divergence
+  // possible. The whole v28 RAW pill diagnostic is gone with this.
+  // effective availability still drives whether heating logic trusts it
+  const bedroomTempOk=isAvailable(entities,ENTITIES.bedroom_temp_eff);
+  const tempIsStale=eA(entities,ENTITIES.bedroom_temp_eff,"is_stale",false);
+  // v28: hoist boost-now flag + remaining timer minutes here. They were
+  // previously computed inside the BOOST button JSX. Lifting them up so the
+  // state-reason engine can distinguish manual boost from auto cold-catch-up
+  // (both resolve to mining_state == heating_boost but for different reasons).
+  const boostActive=eB(entities,ENTITIES.boost_now);
+  const boostFinishesIso=entities[ENTITIES.boost_timer]?.attributes?.finishes_at;
+  const boostRemainMin=(boostActive && boostFinishesIso)
+    ? Math.ceil(Math.max(0, new Date(boostFinishesIso).getTime() - tickNow) / 60000)
+    : null;
+  const hTarget=eF(entities,ENTITIES.h_target,18.5);
+  const hHoldCeiling=hTarget+1.5;
+  const hHotCeiling=23.0;
+
+  // v27: live values only — timeline scrubbing removed
+  const solar=liveSolar;
+  const price=livePrice;
+  const breakevenC=liveBE;
+  const beNightC=liveBEN;
+  const spikeForcast=liveSpike;
+  const spikeNow=liveSpikeNow;
+  const currentState=liveState;
+
+  // v30: priority chain is now SSOT in YAML. mining_state exposes its
+  // `priority_chain` attribute as a JSON string of all 15 row evaluations.
+  // Parse here, pass to PriorityChain — no more JS reimplementation of
+  // the chain conditions. When YAML changes a threshold, the panel
+  // updates automatically with no dashboard edit needed.
+  const priorityChainRaw = eA(entities, ENTITIES.mining_state, "priority_chain", null);
+  let priorityChain = [];
+  if (priorityChainRaw) {
+    try {
+      priorityChain = typeof priorityChainRaw === "string"
+        ? JSON.parse(priorityChainRaw)
+        : priorityChainRaw;
+      if (!Array.isArray(priorityChain)) priorityChain = [];
+    } catch(e) {
+      // attribute didn't parse — fall back to empty chain. YAML helper
+      // will retry on next eval; this is a transient state, not a bug.
+      priorityChain = [];
+    }
+  }
+  const threshold=liveThreshold;
+  const masterToggle=liveToggle;
+  // v32: Display preference (on = screen on, off = blanked). The YAML
+  // re-applies this to the miner on every wake, so the toggle is set-once.
+  const lcdOn=eB(entities,ENTITIES.lcd_pref);
+  const currentTime=new Date(tickNow).toLocaleTimeString(undefined,{hour:"2-digit",minute:"2-digit",hour12:false});
+
+  // NOTE: isActive must be declared BEFORE haData (was a TDZ bug in v10)
+  const isActive=ALL_ACTIVE.has(currentState);
+  const haData={masterToggle,heatingToggle,solarToggle,sunElevation,price,solar,bedroomTemp,spikeNow,spikeForcast,breakeven:breakevenC,beNight:beNightC,threshold,inputsOk,isActive,heatingFiring,heatingSubMode,hTarget,currentState,boostActive,boostRemainMin,tempIsStale,priorityChain};
+
+  // Work mode: live from miner API
+  const liveWorkMode = liveMinerOnline ? (eA(entities,ENTITIES.miner_stats,"work_mode",null)) : "off";
+  const workModeKey = liveWorkMode;
+  const workMode = WORK_MODES[workModeKey] || WORK_MODES["off"];
+  const meta=STATE_META[currentState]||STATE_META.standby_night;
+
+  const slice=historyData;
+  // v21: time-weighted source classification.
+  //   solarMins  = pure onsite solar (SOLAR_STATES) — 100% renewable
+  //   gridOnlyMins = pure grid mining time
+  //   heatMins   = any heating time (still grid-sourced unless solar overlap)
+  //   gridMins (for total) = gridOnlyMins + heatMins (heat is a subset of grid for source split)
+  //
+  //   gridRenewMins = sum over grid+heat buckets of (5 * renew_pct/100)
+  //                   — i.e. minutes' worth of grid energy that came from
+  //                   renewable sources at that 5-min interval per Amber.
+  //   gridFossilMins = gridMins - gridRenewMins
+  //
+  //   Donut outer ring:
+  //     Renewable = (solarMins + gridRenewMins) / totalMins
+  //     Grid      = gridFossilMins / totalMins
+  //   Donut inner ring (unchanged):
+  //     Heat      = heatMins / totalMins  (purpose, not source — orthogonal)
+  const solarMins=slice.filter(d=>SOLAR_STATES.has(d.state)).length*5;
+  const gridOnlyMins=slice.filter(d=>GRID_ONLY_STATES.has(d.state)).length*5;
+  const heatMins=slice.filter(d=>HEATING_STATES.has(d.state)).length*5;
+  const gridMins=gridOnlyMins+heatMins;
+  const totalMins=solarMins+gridMins;
+  // v21: per-bucket weighted renewable contribution from grid-sourced time
+  let gridRenewMins=0;
+  for(const d of slice){
+    if(GRID_ONLY_STATES.has(d.state)||HEATING_STATES.has(d.state)){
+      gridRenewMins+=5*((d.renew||0)/100);
+    }
+  }
+  const gridFossilMins=Math.max(0,gridMins-gridRenewMins);
+  const miningHours=(totalMins/60).toFixed(1);
+  const renewMinsTotal=solarMins+gridRenewMins;
+  const solarPct=totalMins>0?Math.round(renewMinsTotal/totalMins*100):0;
+  const gridPct=totalMins>0?Math.round(gridFossilMins/totalMins*100):0;
+  const heatPct=totalMins>0?Math.round(heatMins/totalMins*100):0;
+  // Live grid-renewables for the badge / cosmetic display
+  const weightedRenew=solarPct;
+  const estRevenue=((totalMins/60)*0.75*breakevenC/100).toFixed(2);
+
+  const handleToggle=()=>{if(connected)callService("input_boolean","toggle",{entity_id:ENTITIES.master_toggle});};
+  const handleHeatingToggle=()=>{if(connected)callService("input_boolean","toggle",{entity_id:ENTITIES.heating_toggle});};
+  const handleSolarToggle=()=>{if(connected)callService("input_boolean","toggle",{entity_id:ENTITIES.solar_toggle});};
+  // v32: Display toggle — flips the preference input_boolean. The YAML applies
+  // it to the miner immediately AND re-applies on every wake-from-standby, so
+  // the screen stays blanked without nightly taps.
+  const handleLcd=()=>{if(connected)callService("input_boolean","toggle",{entity_id:ENTITIES.lcd_pref});};
+  // v25: manual breakeven refresh — presses the input_button, which fires
+  // the avalon_daily_breakeven_pull automation in the YAML.
+  const handleBreakevenRefresh=()=>{if(connected)callService("input_button","press",{entity_id:ENTITIES.breakeven_button});};
+
+  const card={
+    background: C.card,
+    border: `1px solid ${C.cardBorder}`,
+    borderRadius: 16,
+    padding: "18px 20px",
+    boxShadow: "0 8px 32px rgba(0,0,0,0.3), inset 0 1px 0 rgba(255,255,255,0.04)",
+    backdropFilter: "blur(8px)",
+    WebkitBackdropFilter: "blur(8px)",
+  };
+  const lbl={
+    fontSize: 10,
+    color: C.accent,
+    textTransform: "uppercase",
+    letterSpacing: "0.14em",
+    marginBottom: 8,
+    fontWeight: 600,
+    opacity: 0.85,
+  };
+
+  return(
+    <div style={{minHeight:"100vh",background:"transparent",color:C.text,fontFamily:"'IBM Plex Sans',sans-serif",padding:"24px 26px"}}>
+
+      {/* ============ HEADER ============ */}
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:18}}>
+        <div>
+          <h1 style={{fontFamily:"'IBM Plex Sans',sans-serif",fontSize:24,fontWeight:800,color:C.heading,margin:0,display:"flex",alignItems:"center",gap:12,letterSpacing:"-0.01em"}}>
+            <span style={{fontSize:22}}>⛏️</span> Avalon Mini 3
+            {/* v30.1: self-reporting version pill. Hover for full info. */}
+            <span title={`Dashboard ${DASHBOARD_VERSION} · YAML package v${eA(entities, ENTITIES.mining_state, "yaml_version", "?")}`}
+              style={{fontSize:9,fontWeight:600,padding:"3px 8px",borderRadius:5,
+                background:"rgba(110,200,255,0.08)",border:`1px solid ${C.accent}30`,
+                color:C.accent,letterSpacing:"0.04em",fontFamily:"'IBM Plex Mono',monospace",
+                marginLeft:"auto"}}>
+              {DASHBOARD_VERSION} · pkg {eA(entities, ENTITIES.mining_state, "yaml_version", "?")}
+            </span>
+          </h1>
+          <div style={{display:"flex",gap:18,marginTop:10,alignItems:"center"}}>
+            {[{label:"Hashrate",value:liveMinerHash,unit:"TH/s",color:C.accent},
+              {label:"Power",value:liveMinerPowerW,unit:"W",color:C.gold},
+              {label:"Efficiency",value:liveMinerEff,unit:"J/TH",color:C.green},
+            ].map((s,i)=>{
+              const has=s.value!=null;
+              return(<div key={i} style={{display:"flex",alignItems:"baseline",gap:4}}>
+                <span style={{fontSize:18,fontWeight:700,color:has?s.color:C.textMuted,fontFamily:"'IBM Plex Sans',sans-serif"}}>{has?s.value:"—"}</span>
+                <span style={{fontSize:9,color:has?`${s.color}99`:C.textMuted,fontFamily:"'IBM Plex Mono',monospace"}}>{s.unit}</span></div>);
+            })}
+          </div>
+        </div>
+        {/* v30.2: single consolidated state pill in the header. Replaces the
+            old workMode + meta pair which showed overlapping info. Uses the
+            same visual style the Decision Priority Chain card used in its
+            collapsed view — icon + state + live reason + result_label chip.
+            The chain card itself was removed in v30.2; this pill is now the
+            single surface for "what's the system doing right now". */}
+        {(()=>{
+          const m = STATE_META[currentState] || STATE_META.standby_night;
+          const resultLabel = MINING_STATES.has(currentState)?"Mining Mode"
+                            : NIGHT_STATES.has(currentState)?"Night Mode"
+                            : currentState==="emergency_hot" || currentState==="emergency" ? "Refused"
+                            : "Standby";
+          return (
+            <div style={{
+              display:"flex",alignItems:"center",gap:12,
+              padding:"11px 16px",borderRadius:14,
+              background:`${m.color}18`,
+              border:`1px solid ${m.color}40`,
+              borderLeft:`3px solid ${m.color}`,
+              boxShadow:`0 0 28px ${m.color}14, inset 0 1px 0 ${m.color}14`,
+              backdropFilter:"blur(8px)",WebkitBackdropFilter:"blur(8px)",
+              minWidth:280,maxWidth:420,
+            }}>
+              <span style={{fontSize:20}}>{m.icon}</span>
+              <div style={{flex:1,minWidth:0}}>
+                <div style={{fontSize:13,fontWeight:700,color:m.color,letterSpacing:"0.02em"}}>{m.label}</div>
+                <div style={{fontSize:9,color:C.textDim,marginTop:2,fontFamily:"'IBM Plex Mono',monospace",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>{getStateReason(currentState, haData)}</div>
+              </div>
+              <div style={{fontSize:8,fontFamily:"'IBM Plex Mono',monospace",color:m.color,fontWeight:600,padding:"3px 8px",borderRadius:5,background:`${m.color}1f`,whiteSpace:"nowrap"}}>
+                {resultLabel}
+              </div>
+            </div>
+          );
+        })()}
+      </div>
+
+      {/* ============ CONTROLS (v27) ============ */}
+      {/* Timeline removed entirely — `timelineIdx`/`playing` state, the playback
+          loop and the `tp` (timepoint) ternaries that switched between scrubbed
+          and live values are all gone. Two new action buttons replace the strip:
+          HEAT BOOST and REFRESH BE. WebSocket connectivity status moved into
+          the System Health card at the bottom of the page. */}
+      <div style={{display:"flex",alignItems:"center",gap:14,marginBottom:18,padding:"11px 16px",borderRadius:14,background:C.card,border:`1px solid ${C.cardBorder}`,backdropFilter:"blur(8px)",WebkitBackdropFilter:"blur(8px)"}}>
+        {/* v32: AUTO / HEAT / SOLAR master toggles relocated to the Settings
+            tab. HEAT BOOST stays here as the one day-to-day action. */}
+
+        {/* v27: HEAT BOOST — toggle. Enabled only when HEAT ON. When active,
+            shows live countdown. Press while active = cancel (auto-cancels
+            on emergency_hot or timer expiry; see v6.7 YAML automations).
+            v28: boostActive + boostRemainMin hoisted to App-level — see above. */}
+        {(()=>{
+          const enabled=heatingToggle&&connected;
+          const handleBoost=()=>{
+            if(!enabled)return;
+            callService("input_boolean","toggle",{entity_id:ENTITIES.boost_now});
+          };
+          return (
+            <button onClick={handleBoost} disabled={!enabled}
+              style={{display:"flex",alignItems:"center",gap:7,
+                background:boostActive?`${C.red}26`:enabled?"rgba(255,255,255,0.04)":"rgba(255,255,255,0.02)",
+                border:`1px solid ${boostActive?`${C.red}60`:enabled?"rgba(255,255,255,0.10)":"rgba(255,255,255,0.05)"}`,
+                borderRadius:8,padding:"7px 16px",cursor:enabled?"pointer":"not-allowed",
+                color:boostActive?C.red:enabled?C.heatOrange:C.textMuted,
+                fontSize:11,fontWeight:600,letterSpacing:"0.04em",opacity:enabled?1:0.45,
+                boxShadow:boostActive?`0 0 14px ${C.red}40`:"none"}}>
+              <span style={{fontSize:12}}>⚡</span>
+              {boostActive?(boostRemainMin!=null?`BOOST · ${boostRemainMin}m`:"BOOST ON"):"HEAT BOOST"}
+            </button>
+          );
+        })()}
+
+        {/* v30.2: REFRESH BE button removed. Breakeven still refreshes via the
+            daily midnight pull (next turn: 4-hourly cadence per Todd's #5). */}
+
+        <div style={{flex:1}}/>
+
+        <span style={{fontSize:11,color:C.accent,fontWeight:600,minWidth:46,fontFamily:"'IBM Plex Mono',monospace",textAlign:"right"}}>{currentTime}</span>
+      </div>
+
+      {/* ============ STATUS CARDS (3) — v25: Solar + BTC Breakeven cards removed ============ */}
+      {/* Solar value still lives on the chart; BTC breakeven is background-only,
+          surfaced via the System Health card at the bottom of the page. */}
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:12,marginBottom:18}}>
+        {/* Amber Price */}
+        <div style={{...card,position:"relative",overflow:"hidden"}}>
+          <div style={{position:"absolute",top:-8,right:-6,fontSize:42,opacity:0.04}}>⚡</div>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}}>
+            <div style={lbl}>Amber Price</div>
+            <div style={{display:"flex",alignItems:"center",gap:6}}>
+              {priceIsStale&&<span style={{display:"inline-flex",alignItems:"center",gap:4,fontSize:8,fontWeight:600,padding:"3px 8px",borderRadius:5,letterSpacing:"0.04em",background:"rgba(232,160,48,0.10)",border:"1px solid rgba(232,160,48,0.30)",color:"#e8a030"}}>CACHED · {Math.max(1,Math.floor(priceCacheAgeS/60))}m</span>}
+              <Badge label="Amber API" ageMs={entityAgeMs(ENTITIES.amber_price)}/>
+            </div>
+          </div>
+          <div style={{display:"flex",alignItems:"baseline",gap:5}}>
+            <span style={{fontSize:28,fontWeight:700,color:price>=30?C.red:price<=breakevenC?C.green:C.heading,fontFamily:"'IBM Plex Sans',sans-serif",letterSpacing:"-0.01em"}}>{price.toFixed(1)}</span>
+            <span style={{fontSize:11,color:C.orange,fontFamily:"'IBM Plex Mono',monospace"}}>c/kWh</span></div>
+          <div style={{fontSize:9,color:C.textMuted,marginTop:4,fontFamily:"'IBM Plex Mono',monospace"}}>{price>=30?"⚠ ABOVE CEILING":price<=0?"💰 NEGATIVE":price<=breakevenC?"✓ below breakeven":"spot wholesale"}</div>
+        </div>
+
+        {/* Mining Today (v19: concentric donut — outer source, inner heat-only) */}
+        <div style={{...card,position:"relative",overflow:"hidden"}}>
+          <div style={{position:"absolute",top:-8,right:-6,fontSize:42,opacity:0.04}}>⛏️</div>
+          <div style={lbl}>Mining Today</div>
+          <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,marginTop:4}}>
+            <div style={{minWidth:0,flex:1}}>
+              <div style={{display:"flex",alignItems:"baseline",gap:5}}>
+                <span style={{fontSize:28,fontWeight:700,color:parseFloat(miningHours)>0?C.heading:C.textMuted,fontFamily:"'IBM Plex Sans',sans-serif",letterSpacing:"-0.01em"}}>{miningHours}</span>
+                <span style={{fontSize:11,color:C.green,fontFamily:"'IBM Plex Mono',monospace"}}>hrs</span>
+              </div>
+              <div style={{marginTop:10}}>
+                <div style={{display:"flex",alignItems:"center",gap:6,fontSize:9,color:C.textDim,fontFamily:"'IBM Plex Mono',monospace"}}>
+                  <span style={{width:8,height:8,borderRadius:2,background:C.donutRenew,flexShrink:0}}/>Renewable<span style={{color:C.heading,fontWeight:600,marginLeft:"auto"}}>{solarPct}%</span>
+                </div>
+                <div style={{display:"flex",alignItems:"center",gap:6,fontSize:9,color:C.textDim,marginTop:3,fontFamily:"'IBM Plex Mono',monospace"}}>
+                  <span style={{width:8,height:8,borderRadius:2,background:C.donutGrid,flexShrink:0}}/>Grid<span style={{color:C.heading,fontWeight:600,marginLeft:"auto"}}>{gridPct}%</span>
+                </div>
+                <div style={{display:"flex",alignItems:"center",gap:6,fontSize:9,color:C.textDim,marginTop:7,fontFamily:"'IBM Plex Mono',monospace"}}>
+                  <span style={{width:8,height:8,borderRadius:2,background:C.donutHeat,flexShrink:0}}/>Heat<span style={{color:C.heading,fontWeight:600,marginLeft:"auto"}}>{heatPct}%</span>
+                </div>
+              </div>
+            </div>
+            {/*
+              Concentric donut.
+              Outer r=44 stroke=10  → circumference 276.46
+                Renewable = solarPct%   |   Grid = gridPct% (incl. heat)
+              Inner r=29 stroke=10  → circumference 182.21
+                Heat = heatPct% (rest is the faint track — no profit colour)
+            */}
+            <svg viewBox="0 0 108 108" width="108" height="108" style={{flexShrink:0}}>
+              {(()=>{const oC=2*Math.PI*44,iC=2*Math.PI*29;
+                const oSol=(solarPct/100)*oC,oGrid=(gridPct/100)*oC,iHeat=(heatPct/100)*iC;
+                return (<>
+                  <circle cx="54" cy="54" r="44" fill="none" stroke={C.donutTrack} strokeWidth="10"/>
+                  {solarPct>0&&<circle cx="54" cy="54" r="44" fill="none" stroke={C.donutRenew} strokeWidth="10"
+                    strokeDasharray={`${oSol} ${oC}`} strokeDashoffset="0" transform="rotate(-90 54 54)"/>}
+                  {gridPct>0&&<circle cx="54" cy="54" r="44" fill="none" stroke={C.donutGrid} strokeWidth="10"
+                    strokeDasharray={`${oGrid} ${oC}`} strokeDashoffset={`${-oSol}`} transform="rotate(-90 54 54)"/>}
+                  <circle cx="54" cy="54" r="29" fill="none" stroke={C.donutTrack} strokeWidth="10"/>
+                  {heatPct>0&&<circle cx="54" cy="54" r="29" fill="none" stroke={C.donutHeat} strokeWidth="10"
+                    strokeDasharray={`${iHeat} ${iC}`} strokeDashoffset="0" transform="rotate(-90 54 54)"/>}
+                </>);
+              })()}
+            </svg>
+          </div>
+        </div>
+
+        {/* Bedroom (v25: always shows last reading; pill colour = age) */}
+        <div style={{...card,position:"relative",overflow:"hidden",borderColor:heatingFiring?`${C.heatOrange}55`:C.cardBorder}}>
+          <div style={{position:"absolute",top:-8,right:-6,fontSize:42,opacity:0.04}}>🌡️</div>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}}>
+            <div style={lbl}>Bedroom</div>
+            {/* v25: single pill, colour by reading age — green <1h, orange 1-2h, red >2h.
+               Replaces the old API badge + separate CACHED pill. */}
+            {(()=>{
+              const ageMin=bedroomAgeS<0?null:Math.floor(bedroomAgeS/60);
+              const tone=ageMin==null?"neutral":ageMin<60?"green":ageMin<120?"orange":"red";
+              const{fg,bg,br}=BADGE_COLORS[tone];
+              const labelTxt=ageMin==null?"no reading"
+                :ageMin<1?"live"
+                :ageMin<60?`${ageMin}m ago`
+                :`${(ageMin/60).toFixed(1)}h ago`;
+              return(<span style={{display:"inline-flex",alignItems:"center",gap:4,fontSize:8,fontWeight:600,padding:"3px 9px",borderRadius:5,letterSpacing:"0.03em",background:bg,border:`1px solid ${br}`,color:fg}}>
+                <span style={{width:5,height:5,borderRadius:"50%",background:fg,boxShadow:`0 0 4px ${fg}60`}}/>{labelTxt}</span>);
+            })()}
+          </div>
+          <div style={{display:"flex",alignItems:"baseline",gap:5}}>
+            <span style={{fontSize:28,fontWeight:700,color:bedroomTemp==null?C.textMuted:(bedroomTemp>=hHotCeiling?"#d03030":bedroomTemp<hTarget?C.heatOrange:bedroomTemp<hHoldCeiling?"#c85a28":C.green),fontFamily:"'IBM Plex Sans',sans-serif",letterSpacing:"-0.01em"}}>{bedroomTemp==null?"—":bedroomTemp.toFixed(1)}</span>
+            <span style={{fontSize:11,color:C.textMuted,fontFamily:"'IBM Plex Mono',monospace"}}>°C</span>
+            {/* v31: RAW lag pill removed — smoothing layer dropped, no divergence */}
+          </div>
+          <div style={{marginTop:8,display:"flex",alignItems:"center",gap:8}}>
+            <input type="range" min={15} max={22} step={0.5} value={hTarget}
+              onChange={e=>callService("input_number","set_value",{entity_id:"input_number.heating_target",value:parseFloat(e.target.value)})}
+              style={{flex:1,cursor:"pointer",accentColor:C.heatOrange}}/>
+            <span style={{fontSize:11,fontWeight:700,color:C.heatOrange,fontFamily:"'IBM Plex Mono',monospace",minWidth:32,textAlign:"right"}}>{hTarget.toFixed(1)}°</span>
+          </div>
+        </div>
+      </div>
+
+      {/* ============ MAIN CHART (v30.2 — full width) ============ */}
+      {/* The Decision Priority Chain card was removed in v30.2; its
+          collapsed-view explanation now lives in the header pill above. The
+          chart expands to fill the row. Full priority chain data still lives
+          on sensor.mining_state.priority_chain for inspection via HA Dev
+          Tools when debugging is needed. */}
+      <div style={{display:"grid",gridTemplateColumns:"1fr",gap:14,marginBottom:14}}>
+        {/* Chart */}
+        <div style={card}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",marginBottom:4}}>
+            <div style={{fontFamily:"'IBM Plex Sans',sans-serif",fontSize:14,fontWeight:700,color:C.heading,letterSpacing:"0.01em"}}>Solar · Price · Breakeven · Power</div>
+            <div style={{fontSize:9,color:C.accent,letterSpacing:"0.08em",textTransform:"uppercase",opacity:0.75}}>"TODAY — LIVE"</div></div>
+          <div style={{fontSize:9,color:C.textDim,marginBottom:2}}>24-hour overlay · state band shows mining decisions</div>
+          <div style={{marginBottom:6,marginTop:8}}>
+            <StateColorLine data={historyData} height={6}/>
+            <div style={{display:"flex",gap:6,marginTop:4,fontSize:7,flexWrap:"wrap"}}>
+              {Object.entries(STATE_META).filter(([k])=>k!=="master_off").map(([k,v])=>(
+                <span key={k} style={{display:"flex",alignItems:"center",gap:2,color:C.textDim}}>
+                  <span style={{width:7,height:4,borderRadius:1,background:v.color,opacity:0.6}}/>{v.label}</span>))}</div></div>
+
+          <ResponsiveContainer width="100%" height={240}>
+            <ComposedChart data={historyData} margin={{top:5,right:8,left:-10,bottom:0}}>
+              <defs>
+                <linearGradient id="sGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={C.gold} stopOpacity={0.25}/><stop offset="100%" stopColor={C.gold} stopOpacity={0}/></linearGradient>
+                <linearGradient id="pGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={C.pink} stopOpacity={0.12}/><stop offset="100%" stopColor={C.pink} stopOpacity={0}/></linearGradient>
+              </defs>
+              <CartesianGrid strokeDasharray="3 3" stroke={C.gridLine}/>
+              <XAxis dataKey="time" tick={{fontSize:8,fill:C.textMuted}} interval={35} tickFormatter={v=>v.split(":")[0]+"h"}/>
+              <YAxis yAxisId="solar" tick={{fontSize:8,fill:`${C.gold}88`}} domain={[0,5.5]} tickFormatter={v=>`${v}kW`} width={40}/>
+              <YAxis yAxisId="price" orientation="right" tick={{fontSize:8,fill:`${C.orange}88`}} domain={[0,"auto"]} tickFormatter={v=>`${v}c`} width={35}/>
+              <Tooltip content={<ChartTooltip/>}/>
+              <ReferenceLine yAxisId="price" y={30} stroke={C.red} strokeDasharray="2 4" strokeOpacity={0.2}/>
+              <ReferenceLine yAxisId="solar" y={threshold} stroke={spikeForcast?"#d09020":C.gold} strokeDasharray="4 2" strokeOpacity={0.25}/>
+              <ReferenceLine yAxisId="solar" y={0.3} stroke={C.nightGreen} strokeDasharray="4 2" strokeOpacity={0.15}/>
+
+              {(()=>{const segs=[];let cur=null;historyData.forEach((d,i)=>{if(d.price>0&&d.beNight>0&&d.price<d.beNight){if(!cur)cur={start:i};cur.end=i;}else{if(cur){segs.push(cur);cur=null;}}});if(cur)segs.push(cur);
+                return segs.map((s,i)=>(<ReferenceArea key={`gz${i}`} yAxisId="price" x1={historyData[s.start].time} x2={historyData[Math.min(s.end+1,historyData.length-1)].time} fill="rgba(88,200,120,0.09)" fillOpacity={1} stroke="none"/>));})()}
+
+              <Area yAxisId="solar" type="stepAfter" dataKey="power" stroke={C.pink} strokeWidth={0.5} fill="url(#pGrad)" isAnimationActive={false} dot={false}/>
+              <Area yAxisId="solar" type="monotone" dataKey="solar" stroke={C.gold} fill="url(#sGrad)" strokeWidth={1.5} dot={false} isAnimationActive={false}/>
+              <Line yAxisId="price" type="monotone" dataKey="price" stroke={C.orange} strokeWidth={1.5} dot={false} isAnimationActive={false}/>
+              {/* v25: BE Mining line removed. Single BE Night threshold —
+                 light-blue dashed. Amber price below this line = miner runs. */}
+              <Line yAxisId="price" type="stepAfter" dataKey="beNight" stroke={C.nightBlue} strokeWidth={1.5} dot={false} strokeDasharray="5 3" isAnimationActive={false}/>
+            </ComposedChart>
+          </ResponsiveContainer>
+          <div style={{display:"flex",gap:12,marginTop:6,fontSize:8,color:C.textDim,flexWrap:"wrap"}}>
+            <span><span style={{color:C.gold}}>━━</span> Solar</span>
+            <span><span style={{color:C.orange}}>━━</span> Amber</span>
+            <span><span style={{color:C.nightBlue}}>╌╌</span> BE Night</span>
+            <span><span style={{color:C.pink}}>▓▓</span> Power</span>
+            <span><span style={{color:C.green}}>░░</span> Profitable</span>
+            <span><span style={{color:C.red}}>··</span> $0.30</span></div>
+        </div>
+
+        {/* Decision Priority Chain card removed in v30.2 — explanation now
+            in the header pill, full chain data still on sensor.mining_state
+            for power-user inspection. */}
+      </div>
+
+      {/* ============ SETTINGS (v31) ============ */}
+      {/* Live tunables — sliders write to input_number entities, YAML reads
+         them at evaluation time. No restart needed to retune. Collapsed by
+         default; settings aren't day-to-day, just here when you want to
+         experiment with band width, heating window, etc. Paired with YAML
+         v6.10 which exposes these as input_number entities. */}
+      {(()=>{
+        // Slider config — keep in sync with input_number entity bounds in YAML
+        const sliders = [
+          {entity: ENTITIES.h_boost_offset,  label:"Boost offset",    min:-1.0, max:0,    step:0.1, unit:"°C",    fmt:v=>v.toFixed(1), hint:"Below target+offset → 810W boost"},
+          {entity: ENTITIES.h_off_offset,    label:"Off offset",      min:0,    max:1.0,  step:0.1, unit:"°C",    fmt:v=>"+"+v.toFixed(1), hint:"Above target+offset → 0W"},
+          {entity: ENTITIES.h_window_start,  label:"Window start",    min:0,    max:23,   step:1,   unit:"h",     fmt:v=>v.toFixed(0).padStart(2,"0")+":00", hint:"Heating window opens at this hour"},
+          {entity: ENTITIES.h_window_end,    label:"Window end",      min:0,    max:23,   step:1,   unit:"h",     fmt:v=>v.toFixed(0).padStart(2,"0")+":00", hint:"Heating window closes at this hour"},
+          {entity: ENTITIES.h_price_ceiling, label:"Heat price cap",  min:5,    max:50,   step:1,   unit:"c/kWh", fmt:v=>v.toFixed(0)+"c", hint:"Pause heating if Amber ≥ this"},
+          {entity: ENTITIES.boost_duration,  label:"Manual boost",    min:15,   max:120,  step:5,   unit:"min",   fmt:v=>v.toFixed(0)+" min", hint:"⚡ button timer duration"},
+        ];
+        return(
+          <div style={{...card,marginBottom:14,padding:settingsOpen?"14px 16px":"10px 16px"}}>
+            <div onClick={()=>setSettingsOpen(o=>!o)} style={{display:"flex",alignItems:"center",justifyContent:"space-between",cursor:"pointer"}}>
+              <div style={{display:"flex",alignItems:"center",gap:9}}>
+                <span style={{fontSize:13}}>⚙️</span>
+                <span style={{fontFamily:"'IBM Plex Sans',sans-serif",fontSize:13,fontWeight:700,color:C.heading,letterSpacing:"0.02em"}}>Settings</span>
+                {!settingsOpen && <span style={{fontSize:9,color:C.textMuted,letterSpacing:"0.06em",textTransform:"uppercase"}}>tunable thresholds · pkg-driven</span>}
+              </div>
+              <span style={{fontSize:11,color:C.textMuted}}>{settingsOpen?"▲":"▼"}</span>
+            </div>
+            {settingsOpen && (
+              <div style={{marginTop:14}}>
+                {/* v32: master controls relocated from the top strip, plus the
+                    new Display (LCD) toggle. */}
+                <div style={{fontSize:9,color:C.textMuted,textTransform:"uppercase",letterSpacing:"0.1em",fontWeight:600,marginBottom:8}}>Controls</div>
+                <div style={{display:"flex",flexWrap:"wrap",gap:10,marginBottom:18}}>
+                  <button onClick={handleToggle} style={{display:"flex",alignItems:"center",gap:7,background:masterToggle?"rgba(94,224,142,0.12)":"rgba(255,84,112,0.12)",border:`1px solid ${masterToggle?"rgba(94,224,142,0.3)":"rgba(255,84,112,0.3)"}`,borderRadius:8,padding:"7px 16px",cursor:"pointer",color:masterToggle?C.green:C.red,fontSize:11,fontWeight:600,letterSpacing:"0.04em"}}>
+                    <span style={{width:8,height:8,borderRadius:2,background:masterToggle?C.green:C.red,boxShadow:masterToggle?`0 0 8px ${C.green}70`:`0 0 8px ${C.red}70`}}/>{masterToggle?"AUTO ON":"AUTO OFF"}</button>
+                  <button onClick={handleHeatingToggle} style={{display:"flex",alignItems:"center",gap:7,background:heatingToggle?`${C.heatOrange}22`:"rgba(255,255,255,0.04)",border:`1px solid ${heatingToggle?`${C.heatOrange}55`:"rgba(255,255,255,0.08)"}`,borderRadius:8,padding:"7px 16px",cursor:"pointer",color:heatingToggle?C.heatOrange:C.textDim,fontSize:11,fontWeight:600,letterSpacing:"0.04em"}}>
+                    <span style={{fontSize:12}}>🔥</span>{heatingToggle?"HEAT ON":"HEAT OFF"}</button>
+                  <button onClick={handleSolarToggle} style={{display:"flex",alignItems:"center",gap:7,background:solarToggle?`${C.gold}22`:"rgba(255,255,255,0.04)",border:`1px solid ${solarToggle?`${C.gold}55`:"rgba(255,255,255,0.08)"}`,borderRadius:8,padding:"7px 16px",cursor:"pointer",color:solarToggle?C.gold:C.textDim,fontSize:11,fontWeight:600,letterSpacing:"0.04em"}}>
+                    <span style={{fontSize:12}}>☀️</span>{solarToggle?"SOLAR ON":"SOLAR OFF"}</button>
+                  {/* v32: Display (LCD) preference. Flips input_boolean.avalon_lcd;
+                      the YAML applies it now and re-applies on every wake, so it's
+                      set-once. ON = screen on, OFF = blanked. */}
+                  <button onClick={handleLcd}
+                    style={{display:"flex",alignItems:"center",gap:7,
+                      background:lcdOn?`${C.accent}22`:"rgba(255,255,255,0.04)",
+                      border:`1px solid ${lcdOn?`${C.accent}55`:"rgba(255,255,255,0.08)"}`,
+                      borderRadius:8,padding:"7px 16px",cursor:"pointer",
+                      color:lcdOn?C.accent:C.textDim,
+                      fontSize:11,fontWeight:600,letterSpacing:"0.04em"}}>
+                    <span style={{fontSize:12}}>💡</span>{lcdOn?"DISPLAY ON":"DISPLAY OFF"}</button>
+                </div>
+                <div style={{fontSize:9,color:C.textMuted,textTransform:"uppercase",letterSpacing:"0.1em",fontWeight:600,marginBottom:8}}>Tunable thresholds</div>
+                <div style={{display:"grid",gridTemplateColumns:"repeat(auto-fit, minmax(280px, 1fr))",gap:14}}>
+                  {sliders.map(s=>{
+                    const val=eF(entities,s.entity,s.min);
+                    const ok=isAvailable(entities,s.entity);
+                    return(
+                      <div key={s.entity} style={{padding:"10px 12px",borderRadius:8,background:"rgba(255,255,255,0.02)",border:"1px solid rgba(255,255,255,0.05)"}}>
+                        <div style={{display:"flex",alignItems:"baseline",justifyContent:"space-between",marginBottom:6}}>
+                          <span style={{fontSize:11,fontWeight:600,color:C.heading,letterSpacing:"0.02em"}}>{s.label}</span>
+                          <span style={{fontSize:13,fontWeight:700,color:C.accent,fontFamily:"'IBM Plex Mono',monospace"}}>{ok?s.fmt(val):"—"}</span>
+                        </div>
+                        <input type="range" min={s.min} max={s.max} step={s.step} value={val}
+                          disabled={!ok}
+                          onChange={e=>callService("input_number","set_value",{entity_id:s.entity,value:parseFloat(e.target.value)})}
+                          style={{width:"100%",cursor:ok?"pointer":"not-allowed",accentColor:C.accent}}/>
+                        <div style={{fontSize:8,color:C.textMuted,marginTop:4,fontFamily:"'IBM Plex Mono',monospace"}}>{s.hint}</div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
+      {/* ============ SYSTEM HEALTH (v25) ============ */}
+      {/* Collapsed by default — a thin bar. Click to expand the panel.
+         Background-only diagnostics: API reachability + breakeven freshness
+         + manual refresh. Not needed day-to-day; here for when something
+         feels off. Future home for a logs panel too. */}
+      {(()=>{
+        const bnAgeH=eA(entities,ENTITIES.bitcoin_network,"data_age_hours",-1);
+        const bnLastFetch=eA(entities,ENTITIES.bitcoin_network,"last_fetch_iso","never");
+        const cgOk=eA(entities,ENTITIES.bitcoin_network,"coingecko_ok",false);
+        const mpOk=eA(entities,ENTITIES.bitcoin_network,"mempool_ok",false);
+        const amberHealthOk=isAvailable(entities,ENTITIES.amber_price);
+        const tempAgeMin=bedroomAgeS<0?null:Math.floor(bedroomAgeS/60);
+        const tempSensorOk=tempAgeMin!=null&&tempAgeMin<60;
+        // breakeven considered fresh if a complete pull happened < 30h ago
+        const beFresh=bnAgeH>=0&&bnAgeH<30;
+        const rows=[
+          // v27: WebSocket connectivity row — absorbs the function of the old
+          // top-strip LIVE pill. If `connected` is false the dashboard isn't
+          // receiving live updates from HA; everything else on the page is
+          // last-known-good. The Connection Lost banner also fires in parallel.
+          {k:"Dashboard ⇄ HA (WebSocket)",ok:connected,note:connected?"live":"disconnected — reconnecting"},
+          {k:"Breakeven data",ok:beFresh,note:bnAgeH<0?"never pulled":bnAgeH<30?`fetched ${bnLastFetch}`:`stale ${bnAgeH}h`},
+          {k:"CoinGecko (BTC price)",ok:cgOk,note:cgOk?"last pull ok":"last pull failed"},
+          {k:"mempool.space (difficulty)",ok:mpOk,note:mpOk?"last pull ok":"last pull failed"},
+          {k:"Miner API",ok:liveApiReachable,note:liveApiReachable?"reachable":"unreachable"},
+          {k:"Amber price",ok:amberHealthOk,note:amberHealthOk?"reachable":"unavailable"},
+          {k:"Bedroom temp sensor",ok:tempSensorOk,note:tempAgeMin==null?"no reading":tempAgeMin<1?"live":tempAgeMin<60?`${tempAgeMin}m ago`:`offline ${(tempAgeMin/60).toFixed(1)}h`},
+        ];
+        const allOk=rows.every(r=>r.ok);
+        return(
+          <div style={{...card,marginBottom:14,padding:healthOpen?"14px 16px":"10px 16px"}}>
+            <div onClick={()=>setHealthOpen(o=>!o)} style={{display:"flex",alignItems:"center",justifyContent:"space-between",cursor:"pointer"}}>
+              <div style={{display:"flex",alignItems:"center",gap:9}}>
+                <span style={{width:7,height:7,borderRadius:"50%",background:allOk?C.green:"#e8a030",boxShadow:`0 0 6px ${allOk?C.green:"#e8a030"}80`}}/>
+                <span style={{fontFamily:"'IBM Plex Sans',sans-serif",fontSize:12,fontWeight:700,color:C.heading,letterSpacing:"0.02em"}}>System Health</span>
+                <span style={{fontSize:9,color:C.textMuted,fontFamily:"'IBM Plex Mono',monospace"}}>{allOk?"all checks passing":"needs attention"}</span>
+              </div>
+              <span style={{fontSize:11,color:C.textMuted}}>{healthOpen?"▲":"▼"}</span>
+            </div>
+            {healthOpen&&(
+              <div style={{marginTop:12,borderTop:`1px solid ${C.cardBorder}`,paddingTop:12}}>
+                {rows.map((r,i)=>(
+                  <div key={i} style={{display:"flex",alignItems:"center",justifyContent:"space-between",padding:"5px 0",fontFamily:"'IBM Plex Mono',monospace",fontSize:10}}>
+                    <span style={{display:"flex",alignItems:"center",gap:7,color:C.textDim}}>
+                      <span style={{color:r.ok?C.green:C.red,fontSize:11}}>{r.ok?"✓":"✗"}</span>{r.k}
+                    </span>
+                    <span style={{color:C.textMuted}}>{r.note}</span>
+                  </div>
+                ))}
+                <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginTop:10,paddingTop:10,borderTop:`1px solid ${C.cardBorder}`}}>
+                  <span style={{fontFamily:"'IBM Plex Mono',monospace",fontSize:10,color:C.textDim}}>BE Night <span style={{color:C.nightBlue,fontWeight:600}}>{beNightC} c/kWh</span></span>
+                  <button onClick={handleBreakevenRefresh} disabled={!connected}
+                    style={{fontFamily:"'IBM Plex Sans',sans-serif",fontSize:10,fontWeight:600,letterSpacing:"0.03em",padding:"6px 14px",borderRadius:6,cursor:connected?"pointer":"not-allowed",
+                      background:"rgba(110,200,255,0.10)",border:`1px solid ${C.accent}55`,color:C.accent,opacity:connected?1:0.5}}>
+                    ↻ Refresh Breakeven Now
+                  </button>
+                </div>
+                <div style={{fontSize:8,color:C.textMuted,marginTop:8,fontFamily:"'IBM Plex Mono',monospace",lineHeight:1.5}}>
+                  Breakeven auto-pulls daily at midnight. Manual refresh re-runs the fetch immediately —
+                  the button takes a few minutes to complete its retry loop.
+                </div>
+              </div>
+            )}
+          </div>
+        );
+      })()}
+
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(React.createElement(App));
+  </script>
+</body>
+</html>

@@ -1,0 +1,2 @@
+sensor.mining_breakeven:
+  state_class: measurement

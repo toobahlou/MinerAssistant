@@ -1,0 +1,2146 @@
+# =============================================================================
+# AVALON MINI 3 SOLAR MINING + HEATING — HA PACKAGE  (v6.11 / LCD + instant boost)
+# =============================================================================
+#
+# v6.11 CHANGELOG — Display (LCD) control + immediate manual boost
+#
+#   (1) DISPLAY (LCD) CONTROL
+#   The Mini's front LCD lights in mining mode (workmode 1); firmware blanks it
+#   in night mode (workmode 2). The lcd,0:0 override holds while the miner is
+#   AWAKE (survives mining<->night cycling) but is RESET on wake-from-standby:
+#   the heating window closes 07:00 -> miner softoff all day -> reopens 19:00 ->
+#   softon brings the screen back to default-on. So a one-shot never holds; this
+#   is a stored preference that auto-reapplies.
+#     - shell_command.avalon_lcd_off / avalon_lcd_on send
+#         ascset|0,lcd,0:0  (off)   /   ascset|0,lcd,0:1  (on)
+#       Value is modularid:state (colon form, like softon/softoff). A bare int
+#       ("lcd,0" / "lcd,set,0") returns "No value passed to lcd". `ledset` is the
+#       Nano 3s RGB command and is rejected by the Mini. Verified Mini3-25022401.
+#     - input_boolean.avalon_lcd is the PREFERENCE (on = screen on, off = blank).
+#       Default off. The dashboard Settings "Display" toggle drives it.
+#     - sensor.avalon_miner_stats now exposes lcd_onoff (live screen state,
+#       parsed in avalon_cgminer.py, listed in configuration.yaml).
+#     - automation avalon_lcd_apply pushes the preference to the miner the
+#       instant the toggle changes. automation avalon_lcd_reblank watches live
+#       lcd_onoff and re-blanks within ~10s whenever the screen comes on while
+#       the preference is off (wake-from-standby, reboot, ambient) — set off
+#       once, stays off, with a 5-min retry safety net.
+#
+#   (2) IMMEDIATE MANUAL BOOST
+#   avalon_start_mining only powers on after conditions_met is stable for 5 min
+#   (anti-flap). Correct for the AUTO path, wrong for a deliberate press — the
+#   wait ate ~5 of the 45 boost minutes. New automation avalon_boost_immediate_
+#   start powers the miner on the moment boost_now is pressed, after a 2s settle,
+#   PROVIDED the boost resolved to an active state (conditions_met on). If the
+#   30c spike ceiling or emergency_hot refused it, conditions_met is off and we
+#   don't power on. (Hold->boost while already running is still handled instantly
+#   by avalon_mode_switch.) avalon_start_mining's 5-min path is unchanged and
+#   may re-assert ~5 min later — harmless (idempotent softon + workmode 1).
+#
+#   (3) DASHBOARD v32
+#   AUTO / HEAT / SOLAR master toggles move from the top strip into the Settings
+#   tab; HEAT BOOST stays on the main page. New "Display" toggle in Settings
+#   drives input_boolean.avalon_lcd.
+#
+# v6.10 CHANGELOG — drop smoothing, tunable thresholds, faster breakeven pull
+#   Four changes in one release:
+#
+#   (1) bedroom_temp_5min_average is no longer used. The smoothing layer
+#       was an Aqara-era workaround. With Shelly at 5-min cadence the
+#       statistics sensor was averaging 1-2 samples — adding lag for no
+#       noise-rejection benefit (the v6.7.1 hot-ceiling incident was
+#       caused by exactly this lag). sensor.bedroom_temp_effective and
+#       sensor.bedroom_temp_cached now read raw Shelly directly. The
+#       temp_safety = MAX(smoothed, raw) hack from v6.7.1 becomes a no-op
+#       (collapses to just `temp`) and is documented as such.
+#       Required follow-up: remove sensor.bedroom_temp_5min_average from
+#       the recorder include list in configuration.yaml.
+#
+#   (2) Six new input_number entities expose tunables that were buried as
+#       YAML constants:
+#         - heating_boost_offset       (default -0.1)
+#         - heating_off_offset         (default +0.2)
+#         - heating_window_start       (default 19h)
+#         - heating_window_end         (default 7h)
+#         - heating_price_ceiling_c    (default 25c, stale auto-tightens -5)
+#         - boost_duration_min         (default 45min — was hardcoded)
+#       binary_sensor.heating_conditions_met reads these at evaluation time;
+#       the avalon_boost_start automation reads boost_duration_min when
+#       starting the timer. Adjust live from the dashboard Settings card,
+#       no YAML edit needed.
+#
+#   (3) Breakeven pull schedule: daily at 00:00 → every 4 hours (via
+#       time_pattern hours: "/4"). BTC price and difficulty change
+#       throughout the day; the old 24h staleness window meant decisions
+#       on an 8% intraday move were using yesterday's breakeven. 6 fetches/
+#       day is well under CoinGecko's 50/min limit.
+#
+#   (4) Pairs with configuration.yaml change: scan_interval on
+#       avalon_miner_stats command_line sensor: 30s → 10s. Local network
+#       call, no rate limit. Faster reflection of miner state changes
+#       (restart watchdog reacts within 10s instead of up to 30s).
+#
+# v6.9 CHANGELOG — priority chain becomes a single source of truth
+#   BACKGROUND: until v6.8 the priority chain was implemented twice — the
+#   YAML elif chain in `sensor.mining_state` decided the actual state, and
+#   the dashboard's React `PriorityChain` component re-implemented the
+#   same conditions in JavaScript to render the visualization panel. Every
+#   threshold change required two edits (the v6.8 thermostat refactor
+#   would have silently drifted the panel labels if I hadn't caught it).
+#
+#   v6.9 REDESIGN: a new helper sensor `sensor.mining_chain_state` computes
+#   the full 15-row chain ONCE per evaluation and exposes it as a JSON
+#   `eval` attribute. Each row carries:
+#     - id (1-15)
+#     - label  (rule description, e.g. "Spike NOW or price ≥ 30c")
+#     - cond   (current evaluation, e.g. "15.0c · spike: off")
+#     - result_state  (state name if this row fires)
+#     - result_label  (Standby / Mining Mode / Night Mode / Refused)
+#     - condition  (bool — whether row's condition is currently met)
+#     - fired      (bool — true ONLY for the first row whose condition is met)
+#     - disabled   (bool — row's primary toggle off, shown greyed)
+#
+#   `sensor.mining_state` becomes a thin wrapper:
+#     state             ← chain_state.eval.active_state
+#     priority_chain    ← chain_state.eval.rows (JSON attribute)
+#     firing_id         ← chain_state.eval.firing_id
+#
+#   Every threshold change now happens in EXACTLY ONE PLACE (the rows_raw
+#   list in chain_state.eval). State machine, downstream automations, and
+#   dashboard all see it atomically. The dashboard's PriorityChain panel
+#   subscribes to mining_state.priority_chain and renders the rows
+#   directly — no more JavaScript reimplementation.
+#
+#   NEW ROW: manual heat boost is now row 6 (previously absent from the
+#   visualization despite firing at priority 6 since v6.7). 15 rows total
+#   instead of 14.
+#
+#   Hysteresis note: `was_active` still derives from `sensor.mining_state`'s
+#   prior state. This is the natural reference — mining_state IS the
+#   public-facing state and feeds the helper's hysteresis. Helper updates
+#   on input change → mining_state derives → next eval reads the new prev.
+#
+# v6.8 CHANGELOG — 3-band thermostat (target becomes a setpoint, not a ceiling)
+#   BACKGROUND: the previous v6.5 thermostat was designed around the Aqara
+#   T1's 1-2 hour reporting cadence. With ~120 min between readings, the
+#   logic was deliberately conservative: gently warm in HOLD mode (425W)
+#   so a stale reading couldn't drive an unobserved overshoot. BOOST (810W)
+#   was reserved for "definitely cold, no matter how stale" — hence the
+#   target-2.0°C threshold. The deadband (target-0.5..target) and the
+#   was_heating sticky logic existed to prevent flapping at the boundary.
+#
+#   FIELD OBSERVATION: with the Shelly H&T Gen 3 now polling every 5 min
+#   and the miner's 425W input often less than the bedroom's heat loss
+#   to the rest of the apartment, the room equilibrates somewhere in the
+#   20.5-21.5°C range and stalls in HOLD mode forever — never reaching
+#   target, never triggering off. Target was effectively an unreachable
+#   ceiling, not a setpoint.
+#
+#   v6.8 REDESIGN: three bands replace the deadband+sticky logic. At
+#   target = 22.0°C the bands are:
+#
+#     ≥ 24.5°C            : hot (safety — unchanged, sticky to 23.5)
+#     22.2°C → 24.5°C     : off (room overshot by ≥ 0.2°C — let it cool)
+#     21.9°C → 22.2°C     : HOLD 425W (maintain band, 0.3°C wide)
+#     < 21.9°C            : BOOST 810W (drive toward target)
+#
+#   The hold band IS the hysteresis. No more was_heating sticky needed
+#   on the cold side. Cycles flow naturally:
+#     cold (boost) → 21.9 (hold) → 22.2 (off) → cools → 22.1 (hold) →
+#     either stable in hold band, or falls past 21.9 → boost again.
+#
+#   Winter-friendly: in the depths of winter when even 810W barely
+#   reaches the band edge, the miner sits at boost continuously and
+#   the room finds whatever equilibrium it can. In milder weather, the
+#   hold band catches it and maintains efficiently without on/off waste.
+#
+#   The boost_threshold (-0.1) and off_threshold (+0.2) offsets are
+#   constants in the template — adjust there to tune the band width.
+#
+#   Attribute renames on binary_sensor.heating_conditions_met:
+#     resume_temp → boost_threshold  (semantic shift: it's the boost
+#                                     entry point, not a "resume" gate)
+#     boost_floor → DROPPED          (only one boost threshold now)
+#     (new) off_threshold             (upper edge of hold band)
+#
+# v6.7.1 CHANGELOG — hot ceiling fires on raw Shelly, not 5-min average
+#   FIELD INCIDENT (May 2026): room hit 24.7°C (Shelly direct read) while
+#   miner was running at 810W. Priority 4 emergency_hot didn't fire because
+#   `sensor.bedroom_temp_effective` reads through `sensor.bedroom_temp_5min_
+#   average`, a statistics smoothing sensor. On a fast-rising room the
+#   averaged value lagged real-time by ~2°C, so the safety check saw 22.6
+#   while the actual room was 24.7. The 24.5 ceiling never tripped.
+#
+#   Fix: introduce `temp_safety` = MAX(smoothed, raw) for the hot ceiling
+#   check ONLY. Patched in two places:
+#     1. sensor.mining_state priority 4: `temp_safety >= hot_ceiling` →
+#        emergency_hot. Fires within seconds of the raw Shelly crossing
+#        24.5, not 5+ min later.
+#     2. binary_sensor.heating_conditions_met `hot` decision: same MAX
+#        comparison. The sticky 23.5 resume deadband also uses temp_safety
+#        so we don't resume heating until raw Shelly drops to 23.5.
+#
+#   Thermostat decisions (boost / hold / off) continue to use the smoothed
+#   `temp` value — smoothing prevents flapping on single bad readings.
+#   Only the safety branch goes raw. If Shelly is unavailable, falls back
+#   to smoothed — no false trips on offline sensor.
+#
+#   Note on the raw entity ID: hardcoded to `sensor.shellyhtg3_80b54e335638
+#   _temperature` (Todd's specific Shelly H&T Gen 3 MAC). If you replace
+#   the sensor, update both spots — search for `raw_shelly_str = states(`.
+#
+# v6.7 CHANGELOG — manual heat boost
+#   New dashboard-driven button that puts the miner into 45 min of 810W
+#   mining mode (heating_boost) on demand. Built from:
+#     - input_boolean.avalon_boost_now  (the active flag)
+#     - timer.avalon_boost              (45-min HA timer, restore:false)
+#     - 3 automations: start (kicks the timer), expire (clears the flag),
+#       emergency_hot cancel (kills the boost if the hot ceiling fires)
+#     - New priority-6 row in mining_state — slotted after safety checks
+#       (toggles, unavailable, price spike, hot ceiling) but ahead of the
+#       automatic heat priorities. Hot ceiling (24.5°C) and price spike
+#       (≥30c) still win.
+#   No new states — reuses heating_boost so downstream automations
+#   (start_mining, mode_switch, stop_mining, restart_watchdog) work
+#   unchanged.
+#
+# v6.6 CHANGELOG — fast-sensor migration
+#   Temperature source migrated from Aqara T1 (Zigbee, 45-90 min cadence)
+#   to Shelly H&T Gen 3 (WiFi, USB-powered, ~minute-scale cadence). The
+#   v6.5.1 slow-sensor stopgaps are reverted to the proper v6.5 design:
+#     1. bedroom_temp_effective trust window: 2h (7200s) -> 30 min (1800s).
+#        With a fast sensor, 30 min is generous — if the sensor's silent
+#        that long, it's a genuine fault.
+#     2. heating_conditions_met `is_stale` branch: restored to conservative
+#        "continue only if was_heating AND temp < target". Stale data from
+#        a fast sensor means fault, not normal cadence — don't start fresh
+#        heating on unreliable data.
+#   The statistics sensor `bedroom_temp_5min_average` now sources from
+#   `sensor.shellyhtg3_<MAC>_temperature` (substitute YOUR Shelly's MAC).
+#   Aqara fully removed from the chain — single-sensor design. If USB to
+#   the Shelly is ever lost, the system will halt heating cleanly via the
+#   stale guard rather than running blind.
+#
+# v6.5.1 HOTFIX (now reverted) — heating starved by slow temp sensor
+#   The Aqara T1 reports every 45-90 min. bedroom_temp_effective only
+#   trusted a reading for 30 min, then went unavailable -> heating logic
+#   hit `not temp_ok -> off`. So heating was off for most of every
+#   reporting cycle and the miner sat in standby_night. Two changes:
+#     1. bedroom_temp_effective trust window 30 min -> 2 h (7200s), so a
+#        reading bridges the Aqara's 90-min worst case.
+#     2. heating_conditions_met: 'stale' temp is the Aqara's NORMAL state,
+#        not a fault. New temp_stale branch runs a simplified thermostat
+#        on the cached value (heat gently below target, off at/above),
+#        capped at 'hold' (425W) — never 'boost' on old data.
+#   TEMPORARY: revert both when the fast Shelly H&T becomes the temp
+#   source — a fast sensor genuinely should go stale in 30 min.
+#
+# v6.5 CHANGELOG
+#   1. HEATING REWORK — thermostat model.
+#      The old model used boost (810W) as the primary heating mode, which
+#      overshot the target and flapped boost<->off. v6.5:
+#        - target is a true target: heating shuts OFF at `target`, resumes
+#          when the room cools to `target - 0.5` (tight 0.5C deadband — the
+#          Aqara can poll slowly, so resume early rather than late).
+#        - night mode (425W) is the PRIMARY heating mode.
+#        - boost (810W) only fires for a genuinely cold room (< target - 2),
+#          a one-time catch-up ramp, then settles to night mode.
+#        - hot_ceiling raised 23.0 -> 24.5 as a hard SAFETY stop (sticky
+#          down to 23.5). In normal operation the target cuts heat out long
+#          before this — emergency_hot is now a true last-resort, not a
+#          routine event. The old 23C "kill switch" is gone.
+#      Net: smooth near-continuous 425W operation; on cold nights when
+#      425W can't reach target it simply runs continuously.
+#
+#   2. DAILY BREAKEVEN — once-a-day instead of every 5 min.
+#      mining_breakeven.py v2 gains a --fetch mode. New automation
+#      avalon_daily_breakeven_pull fetches BTC price + network difficulty
+#      at 00:00 Sydney (retry loop, up to ~10 min). New input_button
+#      update_breakeven_now triggers it manually from the dashboard.
+#      sensor.bitcoin_network now just mirrors the cache file on each poll
+#      (see configuration.yaml — scan_interval lengthened, no API call).
+#      Rationale: BTC price + difficulty barely move hour to hour and the
+#      miner is a heater that earns, not a trading position — minute-level
+#      breakeven precision was needless complexity and API load.
+#
+# v6.4 CHANGELOG — amber price resilience
+#   Same architectural fault as v6.3 temp issue, different upstream. Amber
+#   API blips (transient, often <2 min) were causing the same cascade:
+#   sensor.amber_general_price → unavailable → mining_state priority 2 trips
+#   → standby_night → 5 min later avalon_stop_mining → miner off. Lived
+#   with this for ages because the miner wasn't in the bedroom; now it is,
+#   and a 90-second Amber blip = a cold room.
+#
+#   Same fix pattern as v6.3:
+#     sensor.amber_price_cached     — trigger-based; last good general_price
+#                                      with last_good_ts. Survives HA restart.
+#     sensor.amber_price_effective  — live or cached (up to 15 min). Exposes
+#                                      is_stale, source, cache_age_s.
+#
+#   Stale-aware safety logic (key difference from temp):
+#     PRICE stale + heating: heating ceiling tightened from 0.25 → 0.20
+#       (cached price could be 5c below actual, want margin). After 15 min
+#       stale, effective sensor goes unavailable → standby fallback.
+#     PRICE stale + profit mode: REFUSED OUTRIGHT. grid_mining,
+#       night_grid_mining, negative_mining all require fresh data. The
+#       margin between price and breakeven is too thin to risk on stale
+#       quotes that could have spiked unobserved.
+#     PRICE stale + spike check: emergency threshold tightens from 0.30 →
+#       0.25 to add safety margin against unobserved spikes.
+#
+#   Critical NOT changed:
+#     avalon_emergency_shutdown automation still triggers on RAW
+#     amber_general_price and amber_price_spike. That's the hardware-level
+#     failsafe — it must respond to actual API readings, not cached ones.
+#     If the API itself is down, this safety net can't fire; mitigation is
+#     the tightened thresholds in the state machine above.
+#
+#   Logbook messages still log raw amber values for forensics — want to
+#   see what the API actually said when something happened, not the cache.
+#
+# v6.3 CHANGELOG — temp sensor resilience
+#   Problem: chronic Aqara T1 dropouts (Zigbee flaky regardless of location)
+#   were killing the miner. Sequence: sensor drops → 5-min statistics avg
+#   expires after max_age → heating_conditions_met returns 'off' (because
+#   temp_ok=false) → mining_state falls through every heating priority →
+#   mining_conditions_met flips off → avalon_stop_mining fires after 5 min →
+#   shell_command.avalon_off shuts the miner. Even manual starts via the
+#   Avalon web UI got stomped on the next sensor blip.
+#
+#   Fix architecture: HA-level temp cache that all logic reads from. The
+#   v19 dashboard had its own localStorage cache but it was display-only
+#   and brittle (cleared by hard refresh, fresh sessions, storage wipes).
+#   That cache is staying for now but is no longer load-bearing.
+#
+#   New entities:
+#     sensor.bedroom_temp_cached     — trigger-based; captures last good
+#                                       5-min-avg value with last_good_ts.
+#                                       Survives HA restarts.
+#     sensor.bedroom_temp_effective  — regular template; serves live value
+#                                       when available, falls back to cached
+#                                       up to 30 min old. Exposes is_stale,
+#                                       cache_age_s, source attributes.
+#
+#   Logic changes:
+#     binary_sensor.heating_conditions_met now reads sensor.bedroom_temp_
+#     effective. When is_stale=true (live unavailable, on cache):
+#       - boost mode disabled (no new heating from cold on stale data)
+#       - hold mode allowed if was_heating AND temp < target
+#       - hot_ceiling tightened from 23.0 to 22.0 to add safety margin
+#         for thermal lag (room may have warmed unmonitored)
+#       - after 30 min stale → effective sensor goes unavailable, heating
+#         drops to 'off' as final safety stop.
+#
+#     sensor.mining_state now reads sensor.bedroom_temp_effective for the
+#     priority 4 emergency_hot check. Identical semantics under live data.
+#
+#   Net behaviour: a 30-second Zigbee blip no longer cascades into a miner
+#   shutdown. Sustained dropouts (>30 min) still trigger safe-stop.
+#
+# =============================================================================
+# AVALON MINI 3 SOLAR MINING + HEATING — HA PACKAGE  (v6.1 base / three toggles)
+# =============================================================================
+#
+# ARCHITECTURE
+#   sensor.mining_state is the SINGLE SOURCE OF TRUTH. It emits one of 12
+#   labels. Two thin derivatives consume it:
+#     - binary_sensor.mining_conditions_met  → true if state is in active set
+#     - sensor.mining_target_mode            → mining / night / off
+#   Automations act on those derivatives. Do not duplicate decision logic.
+#
+# THREE MASTER TOGGLES (v6.1)
+#   input_boolean.avalon_auto_mining   — enables profit priorities (5, 8-12)
+#   input_boolean.avalon_auto_heating  — enables heating priorities (4, 6, 7)
+#   input_boolean.avalon_auto_solar    — enables solar-input logic
+#     auto_solar ON  → solar sensor read, solar priorities available,
+#                       standby_cloud distinction active, loss prevention
+#                       uses solar threshold.
+#     auto_solar OFF → solar sensor unavailable is IGNORED (not a fault),
+#                       solar priorities skipped, standby_cloud falls back
+#                       to sun elevation only, loss prevention drops the
+#                       solar check.
+#
+#   When ALL THREE toggles are OFF → master_off. Any single toggle ON gives
+#   the system a real job; master_off fires only when there's literally
+#   nothing for it to do.
+#
+# 14-STAGE DECISION PRIORITY CHAIN (evaluated top-to-bottom in mining_state):
+#    1.  All three master toggles OFF               → master_off
+#    2.  Required input unavailable (see note)      → standby_night (safe)
+#    3.  amber_price_spike ON OR price >= $0.30/kWh → emergency (instant)
+#    4.  Heating: temp >= hot_ceiling (23C)         → emergency_hot
+#    5.  Amber price < $0 + mining toggle           → negative_mining
+#    6.  Heating: temp < target + auto_heating ON   → heating_boost (810W)
+#    7.  Heating: in hold band + coming from heat   → heating_hold  (425W)
+#    8.  auto_solar + spike day + solar in band     → solar_spike_guard
+#    9.  auto_solar + normal day + solar in band    → solar_mining
+#   10.  auto_solar + normal day + twilight band    → solar_night
+#   11.  auto_mining + grid <= mining BE            → grid_mining
+#   12.  auto_mining + grid <= night BE             → night_grid_mining
+#   13.  Daytime (sun > 0° if no solar, else solar) → standby_cloud
+#   14.  Otherwise                                  → standby_night
+#
+# UNAVAILABLE GUARD (priority 2)
+#   price_raw unavailable           → always trips (Amber needed for all modes)
+#   mbe_raw  unavailable            → always trips
+#   nbe_raw  unavailable            → always trips
+#   solar_raw unavailable           → trips ONLY if auto_solar ON
+#
+# HEATING LOGIC (simplified in v6 — one slider, kid's bedroom deployment)
+#   Single user-facing parameter:
+#     input_number.heating_target          — dashboard slider (default 18.5 C)
+#   YAML constants (edit once, forget):
+#     heating_hold_band      = 1.5 C   — width of hold zone above target
+#     heating_hot_ceiling    = 23.0 C  — hard stop, refuses miner entirely
+#     heating_price_ceiling  = 0.25    — $/kWh, never heat above this
+#     heating_window_start   = 19      — hour, 24h
+#     heating_window_end     = 7       — hour, 24h (next day)
+#
+#   Three-state heating behaviour:
+#     temp <  target              → boost  (810W, workmode 1)
+#     target <= temp < target+1.5 → hold   (425W, workmode 2) — ONLY if coming
+#                                             from boost/hold, not from off
+#     temp >= target+1.5          → off    (the 3rd hysteresis: mild-night trap)
+#     temp >= hot_ceiling (23 C)  → emergency_hot — miner fully refused
+#   All gated on:
+#     - auto_heating toggle ON
+#     - bedroom_temp available
+#     - price < heating_price_ceiling
+#     - current time in heating window (19:00–07:00)
+#
+# MINING / HEATING INTERACTION (IMPORTANT)
+#   With auto_heating ON, the hot_ceiling (23C) stops ALL miner operation —
+#   including grid_mining. This prevents profit mining from cooking the room
+#   when a kid is sleeping in it. When auto_heating is OFF, the temperature
+#   sensor is ignored entirely — the miner runs purely on profit logic.
+#
+# STANDBY_CLOUD vs STANDBY_NIGHT (v6.1 — Option B)
+#   With auto_solar ON:  solar > 0 → standby_cloud, else standby_night.
+#   With auto_solar OFF: sun.sun elevation > 0 → standby_cloud, else
+#                       standby_night. Labels stay meaningful on non-solar
+#                       sites (history charts keep their day/night colouring).
+#
+# HYSTERESIS (mining state machine)
+#   was_active = previous state was any of the active labels.
+#     was_active     → use STOP (looser) thresholds for any band
+#     not was_active → use START (tighter) thresholds for any band
+#   was_heating = previous state was heating_boost or heating_hold.
+#     Governs whether we enter hold from off — we don't. Only from boost/hold.
+#
+# BANDS
+#   Solar mining (normal):  start >= 0.6 kW,  stop < 0.45 kW
+#   Solar mining (spike):   start >= 0.9 kW,  stop < 0.7  kW
+#   Twilight (solar_night): start >= 0.3 kW,  stop < 0.2  kW  (off on spike days)
+#   Grid mining:            start <= BE * 0.90,  stop > BE
+#   Grid night:             start <= NBE * 0.90, stop > NBE
+#
+# NOTES
+#   heating_boost runs work_mode 1 (810W mining).
+#   heating_hold runs work_mode 2 (425W night mode).
+#   Emergency shutdown automation has independent triggers — fires regardless
+#     of state machine output.
+#   loss_prevention gated on auto_heating OFF; solar clause gated on auto_solar.
+# =============================================================================
+
+
+# =============================================================================
+# SHELL COMMANDS
+# =============================================================================
+
+shell_command:
+  avalon_on: /bin/bash -c 'echo -e "ascset|0,softon,1:$(($(date +%s)+10))\n" | nc -w 3 192.168.22.115 4028'
+  avalon_off: /bin/bash -c 'echo -e "ascset|0,softoff,1:$(($(date +%s)+10))\n" | nc -w 3 192.168.22.115 4028'
+  avalon_mining: /bin/bash -c 'echo "ascset|0,workmode,set,1" | nc -w 3 192.168.22.115 4028'
+  avalon_night: /bin/bash -c 'echo "ascset|0,workmode,set,2" | nc -w 3 192.168.22.115 4028'
+  avalon_heating: /bin/bash -c 'echo "ascset|0,workmode,set,0" | nc -w 3 192.168.22.115 4028'
+  # v6.11: front LCD control. Value is modularid:state (0:0 off, 0:1 on) — the
+  # same colon form softon/softoff use. A bare int ("lcd,0") is rejected with
+  # "No value passed to lcd". `ledset` (Nano 3s) is not supported on the Mini.
+  avalon_lcd_off: /bin/bash -c 'echo "ascset|0,lcd,0:0" | nc -w 3 192.168.22.115 4028'
+  avalon_lcd_on: /bin/bash -c 'echo "ascset|0,lcd,0:1" | nc -w 3 192.168.22.115 4028'
+  # v6.5: one fetch attempt against CoinGecko + mempool.space. Writes the
+  # breakeven cache file. The avalon_daily_breakeven_pull automation wraps
+  # this in an outer retry loop. Default-mode (no --fetch) reads of the
+  # script are done by the sensor.bitcoin_network command_line sensor.
+  mining_breakeven_fetch: /bin/bash -c 'python3 /config/scripts/mining_breakeven.py --fetch'
+
+
+# =============================================================================
+# SOLAR SMOOTHING
+# =============================================================================
+
+sensor:
+  - platform: statistics
+    name: "Solar Power 3min Average"
+    entity_id: sensor.envoy_122427013356_current_power_production
+    state_characteristic: mean
+    max_age:
+      minutes: 3
+    sampling_size: 10
+
+  - platform: statistics
+    name: "Bedroom Temp 5min Average"
+    entity_id: sensor.shellyhtg3_80b54e335638_temperature
+    state_characteristic: mean
+    max_age:
+      minutes: 5
+    sampling_size: 10
+
+
+# =============================================================================
+# MASTER TOGGLE
+# =============================================================================
+
+input_boolean:
+  avalon_auto_mining:
+    name: "Avalon Auto Mining"
+    icon: mdi:pickaxe
+  avalon_auto_heating:
+    name: "Avalon Auto Heating"
+    icon: mdi:fire
+    initial: false
+  # v6.1: explicit solar-source toggle. ON at solar sites (Haberfield),
+  # OFF at non-solar sites (Five Dock). Lets the Enphase integration stay
+  # installed but dormant across location moves — no reinstall churn.
+  avalon_auto_solar:
+    name: "Avalon Auto Solar"
+    icon: mdi:solar-power
+    initial: true
+  # v6.7: manual heat boost — user-pressable from dashboard. When ON,
+  # priority 6 in mining_state forces heating_boost (810W) regardless of
+  # the auto thermostat decision. Auto-clears via timer.avalon_boost
+  # (45 min) and also cleared by an automation if emergency_hot fires.
+  avalon_boost_now:
+    name: "Avalon Heat Boost (manual)"
+    icon: mdi:fire-alert
+    initial: false
+  # v6.11: Display (LCD) preference. ON = screen allowed on; OFF = keep the
+  # Mini's front LCD blanked. This is a stored PREFERENCE, not a one-shot — the
+  # firmware resets the LCD to default-on whenever the miner wakes from standby
+  # (every evening when the heating window reopens), so an automation re-applies
+  # this preference within ~10s of any wake. Default OFF (blanked) — the miner
+  # is a bedroom heater. The dashboard Settings "Display" toggle drives this.
+  # No `initial:` so it survives HA restarts (defaults OFF on first run).
+  avalon_lcd:
+    name: "Avalon Display (LCD)"
+    icon: mdi:monitor
+
+
+# =============================================================================
+# TIMERS  (v6.7)
+# =============================================================================
+
+timer:
+  # v6.7: 45-minute heat-boost timer. The dashboard button toggles
+  # input_boolean.avalon_boost_now; a paired automation starts/cancels
+  # this timer in lockstep. When the timer finishes, the input_boolean
+  # is turned off, ending the boost cleanly. restore:false so a HA
+  # restart mid-boost doesn't silently resume a stale countdown.
+  avalon_boost:
+    duration: "00:45:00"
+    restore: false
+
+input_number:
+  # v6.10: tunables previously buried as YAML constants are now exposed as
+  # sliders. Edit live from the dashboard Settings panel — no YAML edit, no
+  # HA restart. The thermostat template + boost automation read these values
+  # at evaluation time, so changes take effect within seconds.
+  heating_target:
+    name: "Heating Target"
+    min: 15
+    max: 22
+    step: 0.5
+    unit_of_measurement: "°C"
+    icon: mdi:thermometer
+    initial: 18.5
+  heating_boost_offset:
+    name: "Boost Threshold Offset"
+    # below (target + this offset) → 810W boost. Default -0.1 = boost starts
+    # 0.1°C below target. More negative = boost stays on longer (winter).
+    min: -1.0
+    max: 0
+    step: 0.1
+    unit_of_measurement: "°C"
+    icon: mdi:thermometer-chevron-down
+    initial: -0.1
+  heating_off_offset:
+    name: "Off Threshold Offset"
+    # above (target + this offset) → off. Default +0.2 = hold band is
+    # 0.3°C wide (boost_offset .. off_offset). Larger = more overshoot tolerance.
+    min: 0
+    max: 1.0
+    step: 0.1
+    unit_of_measurement: "°C"
+    icon: mdi:thermometer-chevron-up
+    initial: 0.2
+  heating_window_start:
+    name: "Heating Window Start"
+    # Hour-of-day. Default 19 = 7pm. Set to 6 for WFH morning warm-up.
+    min: 0
+    max: 23
+    step: 1
+    unit_of_measurement: "h"
+    icon: mdi:weather-night
+    initial: 19
+  heating_window_end:
+    name: "Heating Window End"
+    # Hour-of-day. Default 7 = 7am. Window wraps across midnight if end < start.
+    min: 0
+    max: 23
+    step: 1
+    unit_of_measurement: "h"
+    icon: mdi:weather-sunset-up
+    initial: 7
+  heating_price_ceiling_c:
+    name: "Heating Price Ceiling"
+    # If Amber price ≥ this (in c/kWh), heating is paused regardless of room
+    # temp. Stale-price path tightens to -5c automatically (e.g. 25c → 20c).
+    min: 5
+    max: 50
+    step: 1
+    unit_of_measurement: "c/kWh"
+    icon: mdi:cash-lock
+    initial: 25
+  boost_duration_min:
+    name: "Manual Boost Duration"
+    # Sets the timer for the ⚡HEAT BOOST button. Was hardcoded 45 in v6.7.
+    min: 15
+    max: 120
+    step: 5
+    unit_of_measurement: "min"
+    icon: mdi:timer-outline
+    initial: 45
+
+
+# =============================================================================
+# RESTART WATCHDOG HELPERS (v6.2)
+# Used by the "Avalon: Restart Watchdog" automation at the bottom of this file.
+# =============================================================================
+
+input_datetime:
+  avalon_last_restart_attempt:
+    name: Avalon Last Restart Attempt
+    has_date: true
+    has_time: true
+
+counter:
+  avalon_restart_failures:
+    name: Avalon Restart Failure Count
+    initial: 0
+    step: 1
+    restore: true
+
+
+# =============================================================================
+# INPUT BUTTONS
+# =============================================================================
+
+input_button:
+  # v6.5: manual override for the once-daily breakeven pull. Pressing this
+  # fires avalon_daily_breakeven_pull immediately — for the rare case where
+  # BTC price or network difficulty moves enough mid-day that you want a
+  # fresh number without waiting for midnight. Surfaced on the dashboard
+  # health-check card as "Refresh Breakeven Now".
+  update_breakeven_now:
+    name: Update Breakeven Now
+
+
+# =============================================================================
+# TEMPLATE SENSORS
+# =============================================================================
+
+template:
+  # =========================================================================
+  # TRIGGER-BASED CACHE — bedroom temperature (v6.3)
+  # =========================================================================
+  # Captures every good reading from the raw Shelly sensor and holds it
+  # as state until the next good reading arrives. When the Shelly goes
+  # unavailable, this sensor's state stays at the last known value —
+  # that's the whole point. last_good_ts records when it was last
+  # refreshed so downstream logic can age-gate.
+  #
+  # v6.10: source changed from sensor.bedroom_temp_5min_average to the
+  # raw Shelly sensor. The 5-min smoothing layer was an Aqara-era
+  # workaround for a sensor that reported every 1-2h; with Shelly at
+  # 5-min cadence the smoothing was averaging 1-2 samples (zero noise
+  # rejection) while adding lag (that's what hid the v6.7.1 hot-ceiling
+  # incident). Raw Shelly is reliable enough that no smoothing layer
+  # is needed.
+  #
+  # Restored on HA restart so the cache survives reboots. If the
+  # restored last_good_ts is already > 30 min old at startup, the
+  # effective sensor treats it as expired — no false "we have a fresh
+  # value" claims.
+  # =========================================================================
+  - trigger:
+      - platform: state
+        entity_id: sensor.shellyhtg3_80b54e335638_temperature
+        not_to:
+          - "unavailable"
+          - "unknown"
+          - "none"
+          - ""
+    sensor:
+      - name: "Bedroom Temp Cached"
+        unique_id: bedroom_temp_cached
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        state: "{{ trigger.to_state.state }}"
+        attributes:
+          last_good_ts: "{{ now().timestamp() }}"
+          last_good_iso: "{{ now().isoformat(timespec='seconds') }}"
+          source_entity: "sensor.shellyhtg3_80b54e335638_temperature"
+
+  # =========================================================================
+  # TRIGGER-BASED CACHE — amber price (v6.4)
+  # =========================================================================
+  # Same pattern as bedroom_temp_cached: captures every good reading from
+  # sensor.amber_general_price and holds it as state until the next good
+  # reading arrives. last_good_ts records when the cache was last refreshed.
+  #
+  # Note: we cache the RAW general_price (which is in $/kWh, e.g. 0.17 for
+  # 17c). Amber publishes new prices every 5 min, so a 15-min cache window
+  # covers up to 3 missed updates — beyond that, prices have probably
+  # moved enough that mining decisions on stale data become risky.
+  #
+  # The mining_state safety logic uses cache_age_s + tightened thresholds
+  # to bound the risk during the 15-min window. After 15 min, effective
+  # sensor goes unavailable and miner falls to standby.
+  # =========================================================================
+  - trigger:
+      - platform: state
+        entity_id: sensor.amber_general_price
+        not_to:
+          - "unavailable"
+          - "unknown"
+          - "none"
+          - ""
+    sensor:
+      - name: "Amber Price Cached"
+        unique_id: amber_price_cached
+        unit_of_measurement: "$/kWh"
+        device_class: monetary
+        state_class: measurement
+        state: "{{ trigger.to_state.state }}"
+        attributes:
+          last_good_ts: "{{ now().timestamp() }}"
+          last_good_iso: "{{ now().isoformat(timespec='seconds') }}"
+          source_entity: "sensor.amber_general_price"
+
+  - binary_sensor:
+
+      # --- Spike forecast 12hr ---
+      - name: "Amber Spike Forecast 12hr"
+        unique_id: amber_spike_forecast_12hr
+        icon: mdi:alert-octagon
+        state: >-
+          {% set forecasts = state_attr('sensor.amber_general_forecast', 'forecasts') %}
+          {% if forecasts is not none and forecasts is iterable %}
+            {{ forecasts | selectattr('spike_status', 'in', ['spike', 'potential']) | list | length > 0 }}
+          {% else %}
+            false
+          {% endif %}
+
+      # --- Heating Conditions Met (v6.3 — cache-aware) ---
+      # Emits TRUE if the miner should be running for heating purposes,
+      # in EITHER boost (810W) or hold (425W) mode. mining_state reads
+      # the attributes below to distinguish which mode.
+      #
+      # v6.3 changes:
+      #   - Reads sensor.bedroom_temp_effective (live OR cached fallback)
+      #     instead of sensor.bedroom_temp_5min_average directly.
+      #   - When is_stale=true (live unavailable, on cache up to 30 min):
+      #       * boost is disabled (no new heat-from-cold on stale data)
+      #       * hold allowed only if was_heating AND temp < target
+      #       * hot_ceiling tightens to 22.0 (from 23.0) for safety margin
+      #         against unobserved thermal rise during dropout
+      #   - When effective temp itself is unavailable (>30 min stale, or
+      #     never populated since boot), returns 'off' — final safety stop.
+      #
+      # Logic (all required for any heating):
+      #   1. auto_heating toggle ON
+      #   2. effective temp available (live or cached < 30 min)
+      #   3. current time in heating window (default 19:00–07:00)
+      #   4. price < heating_price_ceiling (25 c/kWh)
+      #   5. temp < hot_ceiling (live: 23 °C, stale: 22 °C)
+      #
+      # Sub-state (attribute 'heating_mode'):
+      #   boost: temp < target  (LIVE DATA ONLY — disabled when stale)
+      #   hold:  target <= temp < target + hold_band  AND was_heating
+      #          OR (stale + was_heating + temp < target)
+      #   off:   otherwise
+      #   hot:   temp >= hot_ceiling
+      - name: "Heating Conditions Met"
+        unique_id: heating_conditions_met
+        icon: mdi:fire
+        state: >-
+          {{ state_attr('binary_sensor.heating_conditions_met', 'heating_mode') in ['boost', 'hold'] }}
+        attributes:
+          heating_mode: >-
+            {# v6.5 heating decision returns 'boost' / 'hold' / 'off' / 'hot'
+               THERMOSTAT MODEL (changed from v6.4):
+               - target is a real target. Heating shuts OFF when room
+                 reaches it, resumes when room cools to target - 0.5.
+               - night mode (hold, 425W) is the PRIMARY heating mode.
+               - boost (810W) only fires for a cold room (< target - 2),
+                 a catch-up ramp — then settles to night mode.
+               - hot_ceiling raised to 24.5 as a hard SAFETY stop, sticky
+                 down to 23.5. Not a routine event — the target cuts
+                 heating out long before this in normal operation.
+               Rationale: the old boost-dominant model overshot the
+               target and flapped boost<->off. 425W-primary with a tight
+               0.5C deadband gives smooth, near-continuous operation. #}
+            {% set auto = is_state('input_boolean.avalon_auto_heating', 'on') %}
+            {% set temp_raw = states('sensor.bedroom_temp_effective') %}
+            {% set temp_ok = temp_raw not in ['unavailable', 'unknown', 'none', ''] %}
+            {% set temp_stale = state_attr('sensor.bedroom_temp_effective', 'is_stale') | default(false) %}
+            {% set price_raw = states('sensor.amber_price_effective') %}
+            {% set price_ok = price_raw not in ['unavailable', 'unknown', 'none', ''] %}
+            {% set price_stale = state_attr('sensor.amber_price_effective', 'is_stale') | default(false) %}
+            {% set is_stale = temp_stale or price_stale %}
+            {% if not (auto and temp_ok and price_ok) %}
+              off
+            {% else %}
+              {% set temp = temp_raw | float(99) %}
+              {% set price = price_raw | float(99) %}
+              {# v6.10: temp_safety collapses to temp — smoothing layer dropped,
+                 effective sensor IS raw Shelly. The v6.7.1 MAX-hack is gone. #}
+              {% set temp_safety = temp %}
+              {% set target = states('input_number.heating_target') | float(18.5) %}
+              {# --- v6.10: tunable thresholds (live from input_number sliders).
+                 Falls back to v6.8 defaults if input_number is unavailable. #}
+              {% set boost_offset = states('input_number.heating_boost_offset') | float(-0.1) %}
+              {% set off_offset = states('input_number.heating_off_offset') | float(0.2) %}
+              {% set boost_threshold = target + boost_offset %}
+              {% set off_threshold = target + off_offset %}
+              {% set hot_ceiling = 24.5 %}
+              {% set resume_from_hot = 23.5 %}
+              {% set price_ceiling_c = states('input_number.heating_price_ceiling_c') | float(25) %}
+              {% set price_ceiling = (price_ceiling_c - 5) / 100 if price_stale else price_ceiling_c / 100 %}
+              {% set window_start = states('input_number.heating_window_start') | int(19) %}
+              {% set window_end = states('input_number.heating_window_end') | int(7) %}
+              {# --- Window check (wrap across midnight) --- #}
+              {% set hour = now().hour %}
+              {% set in_window = (hour >= window_start) or (hour < window_end) %}
+              {# --- Previous sub-state for hysteresis --- #}
+              {% set prev = this.attributes.heating_mode | default('off') %}
+              {% set was_heating = prev in ['boost', 'hold'] %}
+              {# --- Decision (v6.8 3-band thermostat) --- #}
+              {% if temp_safety >= hot_ceiling %}
+                hot
+              {% elif prev == 'hot' and temp_safety >= resume_from_hot %}
+                {# sticky safety deadband — once 24.5 trips, stay off
+                   until the room falls back to 23.5 (per raw Shelly) #}
+                hot
+              {% elif not in_window %}
+                off
+              {% elif price >= price_ceiling %}
+                off
+              {% elif is_stale %}
+                {# Stale-data path (fast-sensor fault): gentle continuation
+                   only. No boost, no fresh starts. Continue night mode
+                   only if we were already heating AND temp is below the
+                   off threshold. With the Shelly H&T USB-powered, 'stale'
+                   here means the sensor genuinely went silent (USB
+                   unplugged, WiFi dropped, etc.) — a fault state where
+                   we should NOT start fresh heating on unreliable data.
+                   The dashboard's age pill will go orange/red so the
+                   issue is visible. #}
+                {% if was_heating and temp < off_threshold %}
+                  hold
+                {% else %}
+                  off
+                {% endif %}
+              {% elif temp >= off_threshold %}
+                {# v6.8: overshoot by 0.2°C past target — let the room cool #}
+                off
+              {% elif temp < boost_threshold %}
+                {# v6.8: below target − 0.1°C — drive aggressively at 810W #}
+                boost
+              {% else %}
+                {# v6.8: in the hold band (target − 0.1 .. target + 0.2) —
+                   maintain at 425W night mode. Undersized-heater friendly:
+                   in winter when 425W ≈ heat loss, this keeps heating
+                   efficiently without the on/off cycling overhead. #}
+                hold
+              {% endif %}
+            {% endif %}
+          room_temp: >-
+            {{ states('sensor.bedroom_temp_effective') }}
+          temp_source: >-
+            {{ state_attr('sensor.bedroom_temp_effective', 'source') | default('unknown') }}
+          temp_is_stale: >-
+            {{ state_attr('sensor.bedroom_temp_effective', 'is_stale') | default(false) }}
+          temp_cache_age_s: >-
+            {{ state_attr('sensor.bedroom_temp_effective', 'cache_age_s') | default(-1) }}
+          price_source: >-
+            {{ state_attr('sensor.amber_price_effective', 'source') | default('unknown') }}
+          price_is_stale: >-
+            {{ state_attr('sensor.amber_price_effective', 'is_stale') | default(false) }}
+          price_cache_age_s: >-
+            {{ state_attr('sensor.amber_price_effective', 'cache_age_s') | default(-1) }}
+          target: >-
+            {{ states('input_number.heating_target') | float(18.5) }}
+          boost_threshold: >-
+            {{ (states('input_number.heating_target') | float(18.5)) + (states('input_number.heating_boost_offset') | float(-0.1)) }}
+          off_threshold: >-
+            {{ (states('input_number.heating_target') | float(18.5)) + (states('input_number.heating_off_offset') | float(0.2)) }}
+          hot_ceiling: 24.5
+          resume_from_hot: 23.5
+          price_ceiling_live_c: >-
+            {{ states('input_number.heating_price_ceiling_c') | float(25) }}
+          price_ceiling_stale_c: >-
+            {{ (states('input_number.heating_price_ceiling_c') | float(25)) - 5 }}
+          window_start: >-
+            {{ states('input_number.heating_window_start') | int(19) }}
+          window_end: >-
+            {{ states('input_number.heating_window_end') | int(7) }}
+          in_window: >-
+            {% set hour = now().hour %}
+            {{ (hour >= 19) or (hour < 7) }}
+
+      # --- Mining Conditions Met (DERIVATIVE of sensor.mining_state) ---
+      # The state machine lives in sensor.mining_state. This binary sensor
+      # is just "is the state an active label?". Used by the start/
+      # stop automations as their 5-min confirmation trigger.
+      - name: "Mining Conditions Met"
+        unique_id: mining_conditions_met
+        icon: mdi:pickaxe
+        state: >-
+          {{ states('sensor.mining_state') in [
+            'solar_mining','solar_spike_guard','solar_night',
+            'grid_mining','night_grid_mining','negative_mining',
+            'heating_boost','heating_hold'
+          ] }}
+
+
+  - sensor:
+
+      # =================================================================
+      # BEDROOM TEMP EFFECTIVE (v6.3) — single source of truth for temp
+      # =================================================================
+      # Resolves the live-vs-cached question once, exposes the answer
+      # plus staleness metadata. Everything that needs a temperature
+      # reads THIS sensor (state machine, heating logic, dashboard).
+      # No layer ever has to do its own fallback resolution.
+      #
+      # Source preference:
+      #   1. sensor.bedroom_temp_5min_average (live, smoothed)
+      #   2. sensor.bedroom_temp_cached (last good, age-gated to 30 min)
+      #   3. unavailable (forces safe fallthrough in heating logic)
+      #
+      # Attributes:
+      #   is_stale     — true when serving from cache (not live)
+      #   source       — 'live' / 'cached' / 'none'
+      #   cache_age_s  — seconds since last good live reading (-1 if never)
+      # =================================================================
+      - name: "Bedroom Temp Effective"
+        unique_id: bedroom_temp_effective
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        state: >-
+          {# v6.10: reads raw Shelly directly. The bedroom_temp_5min_average
+             smoothing layer was an Aqara-era workaround — Shelly at 5-min
+             cadence doesn't need smoothing. Cache fallback (up to 30 min)
+             preserved for sensor-outage survival. #}
+          {% set live = states('sensor.shellyhtg3_80b54e335638_temperature') %}
+          {% if live not in ['unavailable','unknown','none',''] %}
+            {{ live }}
+          {% else %}
+            {% set cached = states('sensor.bedroom_temp_cached') %}
+            {% set ts = state_attr('sensor.bedroom_temp_cached', 'last_good_ts') | float(0) %}
+            {% set age = (now().timestamp() - ts) if ts > 0 else 99999 %}
+            {% if cached not in ['unavailable','unknown','none',''] and age < 1800 %}
+              {{ cached }}
+            {% else %}
+              unavailable
+            {% endif %}
+          {% endif %}
+        attributes:
+          is_stale: >-
+            {{ states('sensor.shellyhtg3_80b54e335638_temperature') in ['unavailable','unknown','none',''] }}
+          source: >-
+            {% if states('sensor.shellyhtg3_80b54e335638_temperature') not in ['unavailable','unknown','none',''] %}
+              live
+            {% else %}
+              {% set cached = states('sensor.bedroom_temp_cached') %}
+              {% set ts = state_attr('sensor.bedroom_temp_cached', 'last_good_ts') | float(0) %}
+              {% set age = (now().timestamp() - ts) if ts > 0 else 99999 %}
+              {% if cached not in ['unavailable','unknown','none',''] and age < 1800 %}
+                cached
+              {% else %}
+                none
+              {% endif %}
+            {% endif %}
+          cache_age_s: >-
+            {% set ts = state_attr('sensor.bedroom_temp_cached', 'last_good_ts') | float(0) %}
+            {{ (now().timestamp() - ts) | int(0) if ts > 0 else -1 }}
+          last_good_iso: >-
+            {{ state_attr('sensor.bedroom_temp_cached', 'last_good_iso') | default('never') }}
+
+      # =================================================================
+      # AMBER PRICE EFFECTIVE (v6.4) — single source of truth for price
+      # =================================================================
+      # Same shape as bedroom_temp_effective. Returns live general_price
+      # if available, else falls back to cached up to 15 min old.
+      # Beyond 15 min → unavailable, forcing standby_night via priority 2.
+      #
+      # The state machine reads is_stale to apply tighter thresholds:
+      #   - emergency spike threshold: 0.30 → 0.25 (when stale)
+      #   - heating price ceiling:     0.25 → 0.20 (when stale)
+      #   - profit modes (grid/night/negative): refused outright when stale
+      # =================================================================
+      - name: "Amber Price Effective"
+        unique_id: amber_price_effective
+        unit_of_measurement: "$/kWh"
+        device_class: monetary
+        state_class: measurement
+        state: >-
+          {% set live = states('sensor.amber_general_price') %}
+          {% if live not in ['unavailable','unknown','none',''] %}
+            {{ live }}
+          {% else %}
+            {% set cached = states('sensor.amber_price_cached') %}
+            {% set ts = state_attr('sensor.amber_price_cached', 'last_good_ts') | float(0) %}
+            {% set age = (now().timestamp() - ts) if ts > 0 else 99999 %}
+            {% if cached not in ['unavailable','unknown','none',''] and age < 900 %}
+              {{ cached }}
+            {% else %}
+              unavailable
+            {% endif %}
+          {% endif %}
+        attributes:
+          is_stale: >-
+            {{ states('sensor.amber_general_price') in ['unavailable','unknown','none',''] }}
+          source: >-
+            {% if states('sensor.amber_general_price') not in ['unavailable','unknown','none',''] %}
+              live
+            {% else %}
+              {% set cached = states('sensor.amber_price_cached') %}
+              {% set ts = state_attr('sensor.amber_price_cached', 'last_good_ts') | float(0) %}
+              {% set age = (now().timestamp() - ts) if ts > 0 else 99999 %}
+              {% if cached not in ['unavailable','unknown','none',''] and age < 900 %}
+                cached
+              {% else %}
+                none
+              {% endif %}
+            {% endif %}
+          cache_age_s: >-
+            {% set ts = state_attr('sensor.amber_price_cached', 'last_good_ts') | float(0) %}
+            {{ (now().timestamp() - ts) | int(0) if ts > 0 else -1 }}
+          last_good_iso: >-
+            {{ state_attr('sensor.amber_price_cached', 'last_good_iso') | default('never') }}
+
+      # =================================================================
+      # MINING STATE — SINGLE SOURCE OF TRUTH for the state machine (v6)
+      # =================================================================
+      # This is THE authoritative sensor. Both
+      # binary_sensor.mining_conditions_met and sensor.mining_target_mode
+      # derive from this. Do not duplicate this logic anywhere else.
+      #
+      # Output labels (v6):
+      #   ACTIVE (miner ON):
+      #     negative_mining     — grid paying us to consume (810W)
+      #     heating_boost       — room below target, fast warmup (810W)
+      #     heating_hold        — room in hold band, gentle maintenance (425W)
+      #     solar_spike_guard   — solar mining on a spike-forecast day (810W)
+      #     solar_mining        — solar mining, normal day (810W)
+      #     solar_night         — twilight ramp, low-power (425W)
+      #     grid_mining         — grid below mining breakeven (810W)
+      #     night_grid_mining   — grid in night-only profitable band (425W)
+      #   INACTIVE (miner OFF):
+      #     master_off          — all three auto toggles off
+      #     emergency           — price spike, instant shutdown
+      #     emergency_hot       — room too hot + auto_heating on (kid safety)
+      #     standby_cloud       — daytime (solar>0 OR sun>0°), nothing profitable
+      #     standby_night       — no daylight, grid too dear, or inputs unavailable
+      #
+      # Hysteresis patterns:
+      #   was_active — previous state was any of the eight active labels.
+      #     was_active → use STOP (looser) thresholds for all bands.
+      #   was_heating — previous state was heating_boost or heating_hold.
+      #     Governs whether hold is reachable (only from heating, not from off).
+      #
+      # Priority chain (highest first):
+      #   1. All three master toggles OFF         → master_off
+      #   2. Any input unavailable                → standby_night (safe)
+      #      (solar unavailable only counts if auto_solar ON)
+      #   3. Price spike / >=30c                  → emergency
+      #   4. auto_heating ON & temp >= hot_ceiling → emergency_hot
+      #                                   (hard override — kills grid_mining too)
+      #   5. Price < 0 & auto_mining              → negative_mining
+      #   6. Heating conditions boost             → heating_boost (810W)
+      #   7. Heating conditions hold              → heating_hold  (425W)
+      #   8. auto_solar + spike day + solar       → solar_spike_guard
+      #   9. auto_solar + normal day + solar      → solar_mining
+      #  10. auto_solar + normal day + twilight   → solar_night
+      #  11. auto_mining + cheap grid             → grid_mining
+      #  12. auto_mining + night-grid band        → night_grid_mining
+      #  13. Daytime (solar>0 or sun.sun>0°)      → standby_cloud
+      #  14. Otherwise                            → standby_night
+      # =================================================================
+      # =================================================================
+      # MINING CHAIN STATE (v6.9) — single source of truth for the chain
+      # =================================================================
+      # The state machine and the dashboard's PriorityChain visualization
+      # used to compute the same 15 conditions independently — YAML did it
+      # to derive `sensor.mining_state`, JavaScript did it to render the
+      # chain panel. Every threshold change required two edits, and the
+      # dashboard could drift from YAML truth (the v6.8 thermostat refactor
+      # almost did exactly that).
+      #
+      # This sensor computes the full chain ONCE per evaluation. Its `eval`
+      # attribute is a JSON object containing:
+      #
+      #   firing_id     — int 1-15, the active row (or 15 = standby_night)
+      #   active_state  — string state name from the firing row
+      #   rows          — list of all 15 rows with {id, label, cond,
+      #                   result_state, result_label, condition, fired,
+      #                   disabled}
+      #
+      # `sensor.mining_state.state` reads `active_state` here — it does NOT
+      # have its own elif chain anymore. Dashboard reads `rows` directly,
+      # eliminating the JS reimplementation.
+      #
+      # When you change a threshold (e.g. boost_threshold from -0.1 to -0.2)
+      # you edit ONE row's condition expression below. State machine,
+      # downstream automations, and dashboard all see the change atomically.
+      #
+      # KEEP IN SYNC: this template is the SOLE definition of the chain.
+      # Don't reintroduce elif chains elsewhere — they will drift.
+      # =================================================================
+      - name: "Mining Chain State"
+        unique_id: mining_chain_state
+        icon: mdi:format-list-numbered
+        state: >-
+          {# State = firing_id for quick eyeballing in Dev Tools. The full
+             evaluation lives in the `eval` attribute below. #}
+          {% set e = state_attr('sensor.mining_chain_state', 'eval') %}
+          {% if e is string %}{% set e = e | from_json %}{% endif %}
+          {{ e.firing_id if e and 'firing_id' in e else 0 }}
+        attributes:
+          eval: >-
+            {# ---------- INPUTS (compute once) ---------- #}
+            {% set auto = is_state('input_boolean.avalon_auto_mining', 'on') %}
+            {% set auto_heat = is_state('input_boolean.avalon_auto_heating', 'on') %}
+            {% set auto_solar = is_state('input_boolean.avalon_auto_solar', 'on') %}
+            {% set boost_now = is_state('input_boolean.avalon_boost_now', 'on') %}
+
+            {% set price_raw = states('sensor.amber_price_effective') %}
+            {% set price_stale = state_attr('sensor.amber_price_effective', 'is_stale') | default(false) %}
+            {% set solar_raw = states('sensor.solar_power_3min_average') %}
+            {% set mbe_raw = states('sensor.mining_breakeven') %}
+            {% set nbe_raw = states('sensor.mining_breakeven_night') %}
+            {% set temp_raw = states('sensor.bedroom_temp_effective') %}
+
+            {% set solar_bad = solar_raw in ['unavailable','unknown'] %}
+            {% set unavailable = price_raw in ['unavailable','unknown','none','']
+                              or mbe_raw   in ['unavailable','unknown','0']
+                              or nbe_raw   in ['unavailable','unknown','0']
+                              or (auto_solar and solar_bad) %}
+
+            {% set price = price_raw | float(99) %}
+            {% set solar = solar_raw | float(0) %}
+            {% set mining_be = mbe_raw | float(5) / 100 %}
+            {% set night_be  = nbe_raw | float(5) / 100 %}
+            {% set temp = temp_raw | float(99) %}
+            {% set temp_ok = temp_raw not in ['unavailable','unknown'] %}
+
+            {# v6.10: temp_safety used to be MAX(smoothed, raw Shelly) — patch
+               from v6.7.1 to defeat the 5-min averaging lag. With smoothing
+               dropped, sensor.bedroom_temp_effective IS the raw Shelly
+               (with cache fallback). temp_safety collapses to temp. #}
+            {% set temp_safety = temp %}
+
+            {% set spike_now = is_state('binary_sensor.amber_price_spike', 'on') %}
+            {% set spike_forecast = is_state('binary_sensor.amber_spike_forecast_12hr', 'on') %}
+            {% set heat_sub = state_attr('binary_sensor.heating_conditions_met', 'heating_mode') | default('off') %}
+
+            {% set price_ceiling = 0.25 if price_stale else 0.30 %}
+            {% set hot_ceiling   = 24.5 %}
+            {% set solar_start = 0.9 if spike_forecast else 0.6 %}
+            {% set solar_stop  = 0.7 if spike_forecast else 0.45 %}
+            {% set twilight_start = 0.3 %}
+            {% set twilight_stop  = 0.2 %}
+            {% set grid_start  = mining_be * 0.90 %}
+            {% set grid_stop   = mining_be %}
+            {% set ngrid_start = night_be * 0.90 %}
+            {% set ngrid_stop  = night_be %}
+            {% set sun_elev = state_attr('sun.sun', 'elevation') | float(-90) %}
+            {% set is_daytime = (solar > 0) if auto_solar else (sun_elev > 0) %}
+
+            {# Hysteresis — use prev state of mining_state, since this helper
+               feeds it. mining_state IS the public-facing state so prev
+               there is the "what we were doing" reference. #}
+            {% set prev = states('sensor.mining_state') | default('standby_night') %}
+            {% set was_active = prev in ['solar_mining','solar_spike_guard','solar_night',
+                                         'grid_mining','night_grid_mining','negative_mining',
+                                         'heating_boost','heating_hold'] %}
+
+            {# ---------- ROW DEFINITIONS (id → condition + metadata) ---------- #}
+            {# Each row: when its `condition` is true, the row fires (unless
+               an earlier row fired first). The first row whose condition
+               is true wins — first-match-wins, just like the old elif. #}
+            {% set rows_raw = [
+              {
+                'id': 1, 'label': 'All three master toggles OFF',
+                'cond': 'mining ' ~ ('ON' if auto else 'off') ~ ' · heating ' ~ ('ON' if auto_heat else 'off') ~ ' · solar ' ~ ('ON' if auto_solar else 'off'),
+                'result_state': 'master_off', 'result_label': 'Standby',
+                'condition': (not auto and not auto_heat and not auto_solar),
+                'disabled': false
+              },
+              {
+                'id': 2, 'label': 'Inputs available',
+                'cond': ('⚠ critical input unavailable → safe standby' if unavailable else 'all sensors OK'),
+                'result_state': 'standby_night', 'result_label': 'Standby',
+                'condition': unavailable,
+                'disabled': false
+              },
+              {
+                'id': 3, 'label': 'Spike NOW or price ≥ ' ~ (price_ceiling * 100) | round(0) | int ~ 'c',
+                'cond': (price | round(1)) ~ 'c · spike: ' ~ ('ON' if spike_now else 'off'),
+                'result_state': 'emergency', 'result_label': 'Standby',
+                'condition': (spike_now or price >= price_ceiling),
+                'disabled': false
+              },
+              {
+                'id': 4, 'label': 'Room hot (≥ ' ~ hot_ceiling ~ '°C)',
+                'cond': ('safety ' ~ (temp_safety | round(1)) ~ '°C ' ~ ('≥' if temp_safety >= hot_ceiling else '<') ~ ' ' ~ hot_ceiling) if (auto_heat and temp_ok) else ('heating toggle OFF' if not auto_heat else 'no sensor'),
+                'result_state': 'emergency_hot', 'result_label': 'Refused',
+                'condition': (auto_heat and temp_ok and temp_safety >= hot_ceiling),
+                'disabled': (not auto_heat)
+              },
+              {
+                'id': 5, 'label': 'Price < $0 (negative)',
+                'cond': (price | round(1)) ~ 'c ' ~ ('<' if price < 0 else '≥') ~ ' 0c',
+                'result_state': 'negative_mining', 'result_label': 'Mining Mode',
+                'condition': (auto and not price_stale and price < 0),
+                'disabled': (not auto)
+              },
+              {
+                'id': 6, 'label': 'Manual heat boost',
+                'cond': ('boost_now: ON · forces heating_boost' if boost_now else 'boost_now: off · press ⚡ button to activate') if auto_heat else 'heating toggle OFF',
+                'result_state': 'heating_boost', 'result_label': 'Mining Mode',
+                'condition': (auto_heat and boost_now),
+                'disabled': (not auto_heat)
+              },
+              {
+                'id': 7, 'label': 'Auto heat boost (heat_sub == boost)',
+                'cond': ('heat_sub: ' ~ heat_sub) if auto_heat else 'heating toggle OFF',
+                'result_state': 'heating_boost', 'result_label': 'Mining Mode',
+                'condition': (auto_heat and heat_sub == 'boost'),
+                'disabled': (not auto_heat)
+              },
+              {
+                'id': 8, 'label': 'Auto heat hold (heat_sub == hold)',
+                'cond': ('heat_sub: ' ~ heat_sub) if auto_heat else 'heating toggle OFF',
+                'result_state': 'heating_hold', 'result_label': 'Night Mode',
+                'condition': (auto_heat and heat_sub == 'hold'),
+                'disabled': (not auto_heat)
+              },
+              {
+                'id': 9, 'label': 'Solar spike-day mining (solar ≥ ' ~ (solar_stop if was_active else solar_start) ~ 'kW)',
+                'cond': 'solar ' ~ (solar | round(2)) ~ 'kW · spike_fcst: ' ~ ('ON' if spike_forecast else 'off') if (auto and auto_solar) else (('mining toggle OFF') if not auto else 'solar toggle OFF'),
+                'result_state': 'solar_spike_guard', 'result_label': 'Mining Mode',
+                'condition': (auto and auto_solar and spike_forecast and ((was_active and solar >= solar_stop) or (not was_active and solar >= solar_start))),
+                'disabled': (not (auto and auto_solar))
+              },
+              {
+                'id': 10, 'label': 'Solar mining (solar ≥ ' ~ (solar_stop if was_active else solar_start) ~ 'kW)',
+                'cond': 'solar ' ~ (solar | round(2)) ~ 'kW' if (auto and auto_solar) else (('mining toggle OFF') if not auto else 'solar toggle OFF'),
+                'result_state': 'solar_mining', 'result_label': 'Mining Mode',
+                'condition': (auto and auto_solar and not spike_forecast and ((was_active and solar >= solar_stop) or (not was_active and solar >= solar_start))),
+                'disabled': (not (auto and auto_solar))
+              },
+              {
+                'id': 11, 'label': 'Solar twilight (solar ≥ ' ~ (twilight_stop if was_active else twilight_start) ~ 'kW)',
+                'cond': 'solar ' ~ (solar | round(2)) ~ 'kW · twilight band' if (auto and auto_solar) else (('mining toggle OFF') if not auto else 'solar toggle OFF'),
+                'result_state': 'solar_night', 'result_label': 'Night Mode',
+                'condition': (auto and auto_solar and not spike_forecast and ((was_active and solar >= twilight_stop) or (not was_active and solar >= twilight_start))),
+                'disabled': (not (auto and auto_solar))
+              },
+              {
+                'id': 12, 'label': 'Grid mining (price ≤ ' ~ ((grid_stop if was_active else grid_start) * 100) | round(1) ~ 'c)',
+                'cond': (price | round(1)) ~ 'c vs ' ~ ((grid_stop if was_active else grid_start) * 100) | round(1) ~ 'c BE' if auto else 'mining toggle OFF',
+                'result_state': 'grid_mining', 'result_label': 'Mining Mode',
+                'condition': (auto and not price_stale and not spike_forecast and ((was_active and price <= grid_stop) or (not was_active and price <= grid_start))),
+                'disabled': (not auto)
+              },
+              {
+                'id': 13, 'label': 'Grid night mode (price ≤ ' ~ ((ngrid_stop if was_active else ngrid_start) * 100) | round(1) ~ 'c)',
+                'cond': (price | round(1)) ~ 'c vs ' ~ ((ngrid_stop if was_active else ngrid_start) * 100) | round(1) ~ 'c night BE' if auto else 'mining toggle OFF',
+                'result_state': 'night_grid_mining', 'result_label': 'Night Mode',
+                'condition': (auto and not price_stale and not spike_forecast and ((was_active and price <= ngrid_stop) or (not was_active and price <= ngrid_start))),
+                'disabled': (not auto)
+              },
+              {
+                'id': 14, 'label': 'Daytime fallback',
+                'cond': ('daytime · awaiting solar / cheap grid') if is_daytime else 'not daytime',
+                'result_state': 'standby_cloud', 'result_label': 'Standby',
+                'condition': is_daytime,
+                'disabled': false
+              },
+              {
+                'id': 15, 'label': 'Night fallback',
+                'cond': 'no profitable mode',
+                'result_state': 'standby_night', 'result_label': 'Standby',
+                'condition': true,
+                'disabled': false
+              }
+            ] %}
+
+            {# ---------- FIRST-MATCH-WINS RESOLUTION ---------- #}
+            {% set firing_id = (rows_raw | selectattr('condition') | map(attribute='id') | list | first | default(15)) %}
+            {% set ns = namespace(rows=[]) %}
+            {% for r in rows_raw %}
+              {% set ns.rows = ns.rows + [r | combine({'fired': r.id == firing_id})] %}
+            {% endfor %}
+            {% set firing_row = ns.rows | selectattr('fired') | first | default({'result_state': 'standby_night'}) %}
+
+            {{ {'firing_id': firing_id, 'active_state': firing_row.result_state, 'rows': ns.rows} | tojson }}
+
+      # =================================================================
+      # MINING STATE — public-facing state, single source via chain helper
+      # =================================================================
+      # v6.9: state derives from sensor.mining_chain_state.eval.active_state.
+      # The chain logic itself lives in the helper above. This sensor stays
+      # named `sensor.mining_state` for backwards compatibility — every
+      # automation, dashboard subscription, and history query still works.
+      #
+      # Attributes:
+      #   priority_chain — the rows array from the helper, dashboard reads
+      #                    this directly to render the chain panel
+      # =================================================================
+      - name: "Mining State"
+        unique_id: avalon_mining_state
+        icon: mdi:pickaxe
+        state: >-
+          {% set e = state_attr('sensor.mining_chain_state', 'eval') %}
+          {% if e is string %}{% set e = e | from_json %}{% endif %}
+          {{ e.active_state if e and 'active_state' in e else 'standby_night' }}
+        attributes:
+          yaml_version: "6.11"
+          priority_chain: >-
+            {% set e = state_attr('sensor.mining_chain_state', 'eval') %}
+            {% if e is string %}{% set e = e | from_json %}{% endif %}
+            {{ (e.rows if e and 'rows' in e else []) | tojson }}
+          firing_id: >-
+            {% set e = state_attr('sensor.mining_chain_state', 'eval') %}
+            {% if e is string %}{% set e = e | from_json %}{% endif %}
+            {{ e.firing_id if e and 'firing_id' in e else 0 }}
+
+      # --- Mining Renewables % ---
+      - name: "Mining Renewables Pct"
+        unique_id: mining_renewables_pct
+        icon: mdi:leaf
+        unit_of_measurement: "%"
+        state_class: measurement
+        state: >-
+          {% set ms = states('sensor.mining_state') %}
+          {% if ms in ['solar_mining', 'solar_spike_guard', 'solar_night'] %}
+            100
+          {% elif ms in ['grid_mining', 'night_grid_mining', 'negative_mining',
+                         'heating_boost', 'heating_hold'] %}
+            {{ states('sensor.amber_renewables') | float(0) | round(0) }}
+          {% else %}
+            {{ this.state | default(0) }}
+          {% endif %}
+
+      # --- Avalon Power Draw (for chart history) ---
+      - name: "Avalon Power Draw"
+        unique_id: avalon_power_draw
+        icon: mdi:lightning-bolt
+        unit_of_measurement: "W"
+        state_class: measurement
+        state: >-
+          {{ state_attr('sensor.avalon_miner_stats', 'power_w') | float(0) | round(0) }}
+
+      # =================================================================
+      # MINING BREAKEVEN — always represents MINING MODE profitability
+      # =================================================================
+      # When miner is in mining mode (work_mode=1): uses live stats.
+      # When miner is in night mode (work_mode=2) or offline: uses rated
+      # mining specs (37.5 TH/s, 800W). This prevents circular logic
+      # where night mode stats inflate the mining breakeven, causing
+      # the automation to falsely think mining mode is profitable.
+      # =================================================================
+      - name: "Mining Breakeven"
+        unique_id: mining_breakeven_live
+        icon: mdi:currency-btc
+        unit_of_measurement: "c/kWh"
+        state_class: measurement
+        state: >-
+          {% set miner_online = state_attr('sensor.avalon_miner_stats', 'online') | default(false) %}
+          {% set work_mode = state_attr('sensor.avalon_miner_stats', 'work_mode') | int(0) %}
+          {% set hashrate = state_attr('sensor.avalon_miner_stats', 'hashrate_ths') | float(0) %}
+          {% set power_w = state_attr('sensor.avalon_miner_stats', 'power_w') | float(0) %}
+          {% if not miner_online or hashrate < 1 or power_w < 100 or work_mode != 1 %}
+            {% set hashrate = 37.5 %}
+            {% set power_w = 800 %}
+          {% endif %}
+          {% set btc = state_attr('sensor.bitcoin_network', 'btc_price_aud') | float(0) %}
+          {% set net_eh = state_attr('sensor.bitcoin_network', 'network_hashrate_eh') | float(0) %}
+          {% set net_ths = net_eh * 1000000 %}
+          {% set daily_kwh = power_w / 1000 * 24 %}
+          {% if btc > 0 and net_ths > 0 and daily_kwh > 0 %}
+            {% set daily_revenue = hashrate * (450 * btc / net_ths) %}
+            {{ ((daily_revenue / daily_kwh) * 100) | round(2) }}
+          {% else %}
+            {{ this.state | default(0) }}
+          {% endif %}
+        attributes:
+          btc_price_aud: >-
+            {% set v = state_attr('sensor.bitcoin_network', 'btc_price_aud') | float(0) %}
+            {{ v if v > 0 else (this.attributes.btc_price_aud | default(0) | float(0)) }}
+          network_hashrate_eh: >-
+            {% set v = state_attr('sensor.bitcoin_network', 'network_hashrate_eh') | float(0) %}
+            {{ v if v > 0 else (this.attributes.network_hashrate_eh | default(0) | float(0)) }}
+          hashrate_ths: >-
+            {% set miner_online = state_attr('sensor.avalon_miner_stats', 'online') | default(false) %}
+            {% set wm = state_attr('sensor.avalon_miner_stats', 'work_mode') | int(0) %}
+            {% set h = state_attr('sensor.avalon_miner_stats', 'hashrate_ths') | float(0) %}
+            {{ h if miner_online and h >= 1 and wm == 1 else 37.5 }}
+          power_w: >-
+            {% set miner_online = state_attr('sensor.avalon_miner_stats', 'online') | default(false) %}
+            {% set wm = state_attr('sensor.avalon_miner_stats', 'work_mode') | int(0) %}
+            {% set p = state_attr('sensor.avalon_miner_stats', 'power_w') | float(0) %}
+            {{ p | round(0) if miner_online and p >= 100 and wm == 1 else 800 }}
+          efficiency_wth: >-
+            {% set miner_online = state_attr('sensor.avalon_miner_stats', 'online') | default(false) %}
+            {% set wm = state_attr('sensor.avalon_miner_stats', 'work_mode') | int(0) %}
+            {% set h = state_attr('sensor.avalon_miner_stats', 'hashrate_ths') | float(0) %}
+            {% set p = state_attr('sensor.avalon_miner_stats', 'power_w') | float(0) %}
+            {% if miner_online and h >= 1 and p >= 100 and wm == 1 %}
+              {{ (p / h) | round(2) }}
+            {% else %}
+              21.33
+            {% endif %}
+          daily_kwh: >-
+            {% set miner_online = state_attr('sensor.avalon_miner_stats', 'online') | default(false) %}
+            {% set wm = state_attr('sensor.avalon_miner_stats', 'work_mode') | int(0) %}
+            {% set p = state_attr('sensor.avalon_miner_stats', 'power_w') | float(0) %}
+            {{ ((p if miner_online and p >= 100 and wm == 1 else 800) / 1000 * 24) | round(2) }}
+          daily_revenue_aud: >-
+            {% set miner_online = state_attr('sensor.avalon_miner_stats', 'online') | default(false) %}
+            {% set wm = state_attr('sensor.avalon_miner_stats', 'work_mode') | int(0) %}
+            {% set hashrate = state_attr('sensor.avalon_miner_stats', 'hashrate_ths') | float(0) %}
+            {% if not miner_online or hashrate < 1 or wm != 1 %}{% set hashrate = 37.5 %}{% endif %}
+            {% set btc = state_attr('sensor.bitcoin_network', 'btc_price_aud') | float(0) %}
+            {% set net_eh = state_attr('sensor.bitcoin_network', 'network_hashrate_eh') | float(0) %}
+            {% set net_ths = net_eh * 1000000 %}
+            {% if btc > 0 and net_ths > 0 %}
+              {{ (hashrate * (450 * btc / net_ths)) | round(2) }}
+            {% else %}
+              0
+            {% endif %}
+          miner_live: >-
+            {{ state_attr('sensor.avalon_miner_stats', 'online') | default(false) }}
+          mempool_live: >-
+            {# v6.5: bitcoin_network now exposes mempool_ok (was mempool_live) #}
+            {{ state_attr('sensor.bitcoin_network', 'mempool_ok') | default(false) }}
+          coingecko_live: >-
+            {# v6.5: bitcoin_network now exposes coingecko_ok (was coingecko_live) #}
+            {{ state_attr('sensor.bitcoin_network', 'coingecko_ok') | default(false) }}
+          breakeven_data_age_h: >-
+            {{ state_attr('sensor.bitcoin_network', 'data_age_hours') | default(-1) }}
+          breakeven_last_fetch: >-
+            {{ state_attr('sensor.bitcoin_network', 'last_fetch_iso') | default('never') }}
+
+      # =================================================================
+      # MINING BREAKEVEN NIGHT — static 425W / 25 TH/s
+      # =================================================================
+      - name: "Mining Breakeven Night"
+        unique_id: mining_breakeven_night
+        icon: mdi:moon-waning-crescent
+        unit_of_measurement: "c/kWh"
+        state_class: measurement
+        state: >-
+          {% set hashrate = 25.0 %}
+          {% set power_w = 425.0 %}
+          {% set btc = state_attr('sensor.bitcoin_network', 'btc_price_aud') | float(0) %}
+          {% set net_eh = state_attr('sensor.bitcoin_network', 'network_hashrate_eh') | float(0) %}
+          {% set net_ths = net_eh * 1000000 %}
+          {% set daily_kwh = power_w / 1000 * 24 %}
+          {% if btc > 0 and net_ths > 0 and daily_kwh > 0 %}
+            {% set daily_revenue = hashrate * (450 * btc / net_ths) %}
+            {{ ((daily_revenue / daily_kwh) * 100) | round(2) }}
+          {% else %}
+            {{ this.state | default(0) }}
+          {% endif %}
+
+      # =================================================================
+      # TARGET MODE — determines which mode the miner should be in
+      # =================================================================
+      # Used by automations to decide: avalon_mining or avalon_night.
+      # "mining" = full power, "night" = night mode, "off" = standby.
+      # =================================================================
+      - name: "Mining Target Mode"
+        unique_id: mining_target_mode
+        icon: mdi:target
+        state: >-
+          {% set ms = states('sensor.mining_state') %}
+          {% if ms in ['solar_mining', 'solar_spike_guard', 'grid_mining',
+                       'negative_mining', 'heating_boost'] %}
+            mining
+          {% elif ms in ['solar_night', 'night_grid_mining', 'heating_hold'] %}
+            night
+          {% else %}
+            off
+          {% endif %}
+
+
+# =============================================================================
+# AUTOMATIONS
+# =============================================================================
+
+automation:
+
+  # === START MINING (any mode) ===
+  # Conditions met and stable for 5 min → power on, set correct mode.
+  - id: avalon_start_mining
+    alias: "Avalon: Start Mining"
+    mode: single
+    trigger:
+      - platform: state
+        entity_id: binary_sensor.mining_conditions_met
+        to: "on"
+        for:
+          minutes: 5
+    action:
+      - service: shell_command.avalon_on
+      - delay:
+          seconds: 15
+      # Set mode based on target
+      - choose:
+          - conditions:
+              - condition: state
+                entity_id: sensor.mining_target_mode
+                state: "night"
+            sequence:
+              - service: shell_command.avalon_night
+        default:
+          - service: shell_command.avalon_mining
+      - service: logbook.log
+        data:
+          name: "Avalon Miner"
+          message: >-
+            Mining started ({{ states('sensor.mining_target_mode') }} mode).
+            State={{ states('sensor.mining_state') }},
+            Solar={{ states('sensor.solar_power_3min_average') }}kW,
+            Price=${{ states('sensor.amber_general_price') }}/kWh,
+            Breakeven={{ states('sensor.mining_breakeven') }}c/kWh,
+            Night BE={{ states('sensor.mining_breakeven_night') }}c/kWh
+
+  # === STOP MINING ===
+  # Conditions lost for 5 min → power off.
+  - id: avalon_stop_mining
+    alias: "Avalon: Stop Mining"
+    mode: single
+    trigger:
+      - platform: state
+        entity_id: binary_sensor.mining_conditions_met
+        to: "off"
+        for:
+          minutes: 5
+    action:
+      - service: shell_command.avalon_off
+      - service: logbook.log
+        data:
+          name: "Avalon Miner"
+          message: >-
+            Mining stopped.
+            Solar={{ states('sensor.solar_power_3min_average') }}kW,
+            Price=${{ states('sensor.amber_general_price') }}/kWh
+
+  # === MODE SWITCH (mining ↔ night while running) ===
+  # When target mode changes and miner is already on, switch mode.
+  # No delay — the 5-min confirm already happened at start.
+  - id: avalon_mode_switch
+    alias: "Avalon: Mode Switch"
+    mode: single
+    trigger:
+      - platform: state
+        entity_id: sensor.mining_target_mode
+    condition:
+      # Only switch if miner is currently supposed to be on
+      - condition: state
+        entity_id: binary_sensor.mining_conditions_met
+        state: "on"
+      # And the mode actually changed (not just a sensor update)
+      - condition: template
+        value_template: >-
+          {{ trigger.from_state.state in ['mining', 'night'] and
+             trigger.to_state.state in ['mining', 'night'] and
+             trigger.from_state.state != trigger.to_state.state }}
+    action:
+      - choose:
+          - conditions:
+              - condition: state
+                entity_id: sensor.mining_target_mode
+                state: "night"
+            sequence:
+              - service: shell_command.avalon_night
+        default:
+          - service: shell_command.avalon_mining
+      - service: logbook.log
+        data:
+          name: "Avalon Miner"
+          message: >-
+            Mode switched to {{ states('sensor.mining_target_mode') }}.
+            State={{ states('sensor.mining_state') }},
+            Price=${{ states('sensor.amber_general_price') }}/kWh
+
+  # === DISPLAY (LCD) CONTROL ===
+  # Two automations work together:
+  #   (A) avalon_lcd_apply   — user flips the Settings "Display" toggle
+  #       (input_boolean.avalon_lcd) → push that state to the miner now.
+  #   (B) avalon_lcd_reblank — the miner re-lights its own screen on every
+  #       wake-from-standby (firmware default = on). When the live lcd_onoff
+  #       attribute shows the screen is on but the preference is OFF, blank it.
+  #       This is what makes "set it off once and forget it" actually hold.
+  - id: avalon_lcd_apply
+    alias: "Avalon: Apply Display Preference"
+    mode: single
+    trigger:
+      - platform: state
+        entity_id: input_boolean.avalon_lcd
+        to: "on"
+      - platform: state
+        entity_id: input_boolean.avalon_lcd
+        to: "off"
+    action:
+      - choose:
+          - conditions:
+              - condition: state
+                entity_id: input_boolean.avalon_lcd
+                state: "on"
+            sequence:
+              - service: shell_command.avalon_lcd_on
+        default:
+          - service: shell_command.avalon_lcd_off
+
+  - id: avalon_lcd_reblank
+    alias: "Avalon: Re-blank Display on Wake"
+    mode: single
+    # Fires fast when the miner re-lights the screen (template, within ~1 poll),
+    # with a 5-min idempotent retry as a safety net. Only ever blanks, and only
+    # when the screen is on AND the preference is off — so no loop, no chatter.
+    trigger:
+      - platform: template
+        value_template: >-
+          {{ state_attr('sensor.avalon_miner_stats', 'lcd_onoff') | int(0) == 1
+             and is_state('input_boolean.avalon_lcd', 'off') }}
+      - platform: time_pattern
+        minutes: "/5"
+    condition:
+      - condition: state
+        entity_id: input_boolean.avalon_lcd
+        state: "off"
+      - condition: template
+        value_template: >-
+          {{ state_attr('sensor.avalon_miner_stats', 'lcd_onoff') | int(0) == 1 }}
+    action:
+      - service: shell_command.avalon_lcd_off
+
+  # === MANUAL BOOST — IMMEDIATE START ===
+  # avalon_start_mining waits for conditions_met stable for 5 min (anti-flap)
+  # before powering on from softoff. That's right for the AUTOMATIC path, but a
+  # deliberate ⚡ press shouldn't wait — and the 5-min delay eats into the boost
+  # timer. This powers on immediately when boost_now is pressed, PROVIDED the
+  # boost actually resolved to an active state (i.e. wasn't refused by the 30c
+  # spike ceiling or emergency_hot). If the miner was already running in hold,
+  # the Mode Switch automation handles hold->boost; this covers start-from-off.
+  - id: avalon_boost_immediate_start
+    alias: "Avalon: Manual Boost Immediate Start"
+    mode: single
+    trigger:
+      - platform: state
+        entity_id: input_boolean.avalon_boost_now
+        to: "on"
+    condition:
+      - condition: state
+        entity_id: input_boolean.avalon_auto_heating
+        state: "on"
+    action:
+      # Let the state machine resolve boost_now -> heating_boost -> conditions_met.
+      - delay:
+          seconds: 2
+      # Abort if the boost was refused (price >= 30c spike ceiling, or room hot):
+      # conditions_met stays off in those cases and we must NOT power on.
+      - condition: state
+        entity_id: binary_sensor.mining_conditions_met
+        state: "on"
+      - service: shell_command.avalon_on
+      - delay:
+          seconds: 15
+      # Boost is always 810W mining (workmode 1) — no night branch needed.
+      - service: shell_command.avalon_mining
+      - service: logbook.log
+        data:
+          name: "Avalon Miner"
+          message: >-
+            Manual boost — immediate power-on (bypassed 5-min confirm).
+            State={{ states('sensor.mining_state') }},
+            Price=${{ states('sensor.amber_general_price') }}/kWh
+
+  # === EMERGENCY SHUTDOWN ===
+  - id: avalon_emergency_shutdown
+    alias: "Avalon: Emergency Price Shutdown"
+    mode: single
+    trigger:
+      - platform: numeric_state
+        entity_id: sensor.amber_general_price
+        above: 0.30
+      - platform: state
+        entity_id: binary_sensor.amber_price_spike
+        to: "on"
+    action:
+      - service: shell_command.avalon_off
+      - service: logbook.log
+        data:
+          name: "Avalon Miner"
+          message: >-
+            EMERGENCY SHUTDOWN — Price=${{ states('sensor.amber_general_price') }}/kWh,
+            Spike={{ states('binary_sensor.amber_price_spike') }}
+
+  # === MASTER TOGGLE OFF ===
+  - id: avalon_master_off
+    alias: "Avalon: Master Toggle Off"
+    mode: single
+    trigger:
+      - platform: state
+        entity_id: input_boolean.avalon_auto_mining
+        to: "off"
+    action:
+      - service: shell_command.avalon_off
+      - service: logbook.log
+        data:
+          name: "Avalon Miner"
+          message: "Master toggle OFF — miner stopped."
+
+  # === MASTER TOGGLE ON ===
+  - id: avalon_master_on
+    alias: "Avalon: Master Toggle On"
+    mode: single
+    trigger:
+      - platform: state
+        entity_id: input_boolean.avalon_auto_mining
+        to: "on"
+    action:
+      - service: logbook.log
+        data:
+          name: "Avalon Miner"
+          message: "Master toggle ON — evaluating conditions..."
+
+  # === SAFETY NET WATCHDOG ===
+  # Every 10 minutes: if conditions say OFF but miner is still drawing
+  # power (>100W), force a shutdown. Catches edge cases where the
+  # stop automation missed a state change or the 5-min timer got reset.
+  #
+  # v6: Gated on EITHER toggle being on (was only auto_mining). Keeps
+  # watchdog active in heat-only mode.
+  - id: avalon_safety_watchdog
+    alias: "Avalon: Safety Net Watchdog"
+    mode: single
+    trigger:
+      - platform: time_pattern
+        minutes: "/10"
+    condition:
+      - condition: or
+        conditions:
+          - condition: state
+            entity_id: input_boolean.avalon_auto_mining
+            state: "on"
+          - condition: state
+            entity_id: input_boolean.avalon_auto_heating
+            state: "on"
+          - condition: state
+            entity_id: input_boolean.avalon_auto_solar
+            state: "on"
+      - condition: state
+        entity_id: binary_sensor.mining_conditions_met
+        state: "off"
+      - condition: numeric_state
+        entity_id: sensor.avalon_power_draw
+        above: 100
+    action:
+      - service: shell_command.avalon_off
+      - service: logbook.log
+        data:
+          name: "Avalon Miner"
+          message: >-
+            WATCHDOG SHUTDOWN — Conditions OFF but miner drawing
+            {{ states('sensor.avalon_power_draw') }}W.
+            Price=${{ states('sensor.amber_general_price') }}/kWh,
+            Solar={{ states('sensor.solar_power_3min_average') }}kW,
+            BE={{ states('sensor.mining_breakeven') }}c/kWh,
+            Night BE={{ states('sensor.mining_breakeven_night') }}c/kWh
+
+  # === LOSS PREVENTION ===
+  # Independent of mining_conditions_met. Checks raw numbers directly.
+  # Every 5 min: if miner is drawing power, solar is below night
+  # threshold, and grid price exceeds night breakeven → mining at a loss.
+  # This catches the case where mining_conditions_met is stuck ON.
+  #
+  # v6: Gated on auto_heating OFF. If auto_heating is ON, heating loss
+  # is by design — the miner as heater is still cheaper per kWh of
+  # warmth than most alternatives at prices up to heating_price_ceiling.
+  - id: avalon_loss_prevention
+    alias: "Avalon: Loss Prevention"
+    mode: single
+    trigger:
+      - platform: time_pattern
+        minutes: "/5"
+    condition:
+      - condition: state
+        entity_id: input_boolean.avalon_auto_heating
+        state: "off"
+      - condition: numeric_state
+        entity_id: sensor.avalon_power_draw
+        above: 100
+      - condition: template
+        value_template: >-
+          {# v6.1: if auto_solar is OFF, the solar clause is treated as
+             satisfied (we don't have a solar source to check against). #}
+          {% if not is_state('input_boolean.avalon_auto_solar', 'on') %}
+            true
+          {% else %}
+            {% set s = states('sensor.solar_power_3min_average') %}
+            {{ s in ['unavailable', 'unknown'] or (s | float(0)) < 0.4 }}
+          {% endif %}
+      - condition: template
+        value_template: >-
+          {# v6.4: read effective price; if stale, refuse to fire this
+             automation. Don't shut down a mining miner based on a cached
+             quote that could be 15 min old — let the state machine and
+             the v6.2 watchdog handle it via their own paths. #}
+          {% set stale = state_attr('sensor.amber_price_effective', 'is_stale') | default(false) %}
+          {% if stale %}
+            false
+          {% else %}
+            {% set price_c = states('sensor.amber_price_effective') | float(99) * 100 %}
+            {% set night_be = states('sensor.mining_breakeven_night') | float(5) %}
+            {{ price_c > night_be }}
+          {% endif %}
+    action:
+      - service: shell_command.avalon_off
+      - service: logbook.log
+        data:
+          name: "Avalon Miner"
+          message: >-
+            LOSS PREVENTION — Mining at a loss! Power={{ states('sensor.avalon_power_draw') }}W,
+            Price={{ (states('sensor.amber_general_price') | float(0) * 100) | round(1) }}c/kWh,
+            Night BE={{ states('sensor.mining_breakeven_night') }}c/kWh,
+            Solar={{ states('sensor.solar_power_3min_average') }}kW,
+            Conditions={{ states('binary_sensor.mining_conditions_met') }}
+
+  # === STARTUP CHECK ===
+  # When HA starts, if conditions aren't met, stop the miner.
+  # Prevents stale mining after a reboot or power outage.
+  - id: avalon_startup_check
+    alias: "Avalon: Startup Check"
+    mode: single
+    trigger:
+      - platform: homeassistant
+        event: start
+    action:
+      - delay:
+          seconds: 60
+      - condition: state
+        entity_id: binary_sensor.mining_conditions_met
+        state: "off"
+      - service: shell_command.avalon_off
+      - service: logbook.log
+        data:
+          name: "Avalon Miner"
+          message: >-
+            STARTUP CHECK — Conditions OFF, sent stop command.
+            Price=${{ states('sensor.amber_general_price') }}/kWh,
+            Solar={{ states('sensor.solar_power_3min_average') }}kW
+
+  # =========================================================================
+  # RESTART WATCHDOG (v6.2 — new in this revision)
+  # =========================================================================
+  # Fills the "should-be-on-but-isn't" gap. The existing safety_net,
+  # loss_prevention, and startup_check all address the inverse failure —
+  # miner drawing power when it shouldn't be. None of them re-assert
+  # avalon_on when conditions say mine but the miner is silent, because
+  # avalon_start_mining only fires on a state-transition of
+  # mining_conditions_met. If the miner dies while running, conditions_met
+  # stays "on" the whole time, no transition occurs, and nothing ever
+  # re-commands the miner to start.
+  #
+  # This watchdog polls every 10 min and re-sends softon + mode when
+  # conditions are met but power draw is near zero. Rate-limited to once
+  # per 30 min. Hard cap at 3 consecutive failures — after that, a
+  # notification fires and the watchdog stays dormant until the miner
+  # comes back (counter auto-resets on power return).
+  #
+  # REQUIRES: avalon_cgminer.py v2 (split api_reachable / online) so the
+  # notification payload can report miner LAN-reachability.
+  # =========================================================================
+  - id: avalon_restart_watchdog
+    alias: "Avalon: Restart Watchdog"
+    mode: single
+    trigger:
+      - platform: time_pattern
+        minutes: "/10"
+    condition:
+      # Conditions met long enough to rule out transient flapping
+      - condition: state
+        entity_id: binary_sensor.mining_conditions_met
+        state: "on"
+        for:
+          minutes: 10
+
+      # But miner isn't drawing meaningful power
+      - condition: numeric_state
+        entity_id: sensor.avalon_power_draw
+        below: 100
+
+      # Rate limit: 30 min minimum between attempts. Gives softon time to
+      # take effect AND prevents hammering a dead box.
+      - condition: template
+        value_template: >-
+          {% set last = states('input_datetime.avalon_last_restart_attempt') %}
+          {% if last in ['unknown', 'unavailable', ''] %}
+            true
+          {% else %}
+            {{ (as_timestamp(now()) - as_timestamp(last)) > 1800 }}
+          {% endif %}
+
+      # Hard cap at 3 failures
+      - condition: numeric_state
+        entity_id: counter.avalon_restart_failures
+        below: 3
+
+    action:
+      # Record attempt first, so rate-limit survives a downstream failure
+      - service: input_datetime.set_datetime
+        target:
+          entity_id: input_datetime.avalon_last_restart_attempt
+        data:
+          timestamp: "{{ as_timestamp(now()) }}"
+
+      - service: counter.increment
+        target:
+          entity_id: counter.avalon_restart_failures
+
+      # Same start sequence as avalon_start_mining
+      - service: shell_command.avalon_on
+      - delay:
+          seconds: 15
+
+      - choose:
+          - conditions:
+              - condition: state
+                entity_id: sensor.mining_target_mode
+                state: "night"
+            sequence:
+              - service: shell_command.avalon_night
+        default:
+          - service: shell_command.avalon_mining
+
+      - service: logbook.log
+        data:
+          name: "Avalon Miner"
+          message: >-
+            RESTART WATCHDOG — Conditions ON but power
+            {{ states('sensor.avalon_power_draw') }}W. Attempt
+            {{ states('counter.avalon_restart_failures') }}/3.
+            State={{ states('sensor.mining_state') }},
+            API reachable={{ state_attr('sensor.avalon_miner_stats', 'api_reachable') }},
+            Hash={{ state_attr('sensor.avalon_miner_stats', 'hashrate_ths') }}TH/s.
+
+  # === RESTART SUCCESS — reset failure counter ===
+  # Miner drew power for 2 min straight → whatever we did worked.
+  - id: avalon_restart_success
+    alias: "Avalon: Restart Success — Reset Counter"
+    mode: single
+    trigger:
+      - platform: numeric_state
+        entity_id: sensor.avalon_power_draw
+        above: 100
+        for:
+          minutes: 2
+    condition:
+      - condition: numeric_state
+        entity_id: counter.avalon_restart_failures
+        above: 0
+    action:
+      - service: counter.reset
+        target:
+          entity_id: counter.avalon_restart_failures
+      - service: logbook.log
+        data:
+          name: "Avalon Miner"
+          message: >-
+            Miner back online (power={{ states('sensor.avalon_power_draw') }}W).
+            Restart failure counter reset.
+
+  # === RESTART EXHAUSTED — notify on 3rd failed attempt ===
+  # Softon isn't going to fix whatever's wrong. Ask for manual intervention.
+  # NOTE: change `notify.notify` to your preferred notification service
+  # (notify.mobile_app_toddsphone, notify.telegram, ntfy, etc.)
+  - id: avalon_restart_exhausted
+    alias: "Avalon: Restart Attempts Exhausted"
+    mode: single
+    trigger:
+      - platform: numeric_state
+        entity_id: counter.avalon_restart_failures
+        above: 2
+    action:
+      - service: notify.notify
+        data:
+          title: "Avalon Miner: Manual Intervention Needed"
+          message: >-
+            3 restart attempts failed. Miner not hashing despite conditions met.
+            API reachable: {{ state_attr('sensor.avalon_miner_stats', 'api_reachable') }}.
+            Power: {{ states('sensor.avalon_power_draw') }}W.
+            State: {{ states('sensor.mining_state') }}.
+            Price: {{ (states('sensor.amber_general_price') | float(0) * 100) | round(1) }}c/kWh.
+            Solar: {{ states('sensor.solar_power_3min_average') }}kW.
+      - service: logbook.log
+        data:
+          name: "Avalon Miner"
+          message: >-
+            RESTART EXHAUSTED — 3 failed softon attempts. Manual intervention
+            needed. Watchdog stays dormant until counter resets (automatically
+            on power return, or manually via counter.reset on
+            counter.avalon_restart_failures).
+
+  # === DAILY BREAKEVEN PULL (v6.5) ===
+  # Fetches BTC price + network difficulty ONCE per day at midnight (Sydney
+  # local — HA uses configured tz). Also fires on the manual
+  # input_button.update_breakeven_now from the dashboard health-check card.
+  #
+  # Retry loop: each pass runs mining_breakeven.py --fetch (one fetch
+  # attempt with short internal retries), forces sensor.bitcoin_network to
+  # re-read the cache, waits, then checks. Loops until BOTH APIs returned
+  # OK this run, or 10 passes (~10 min) have elapsed. If it never gets a
+  # clean pull, the cache simply keeps yesterday's values — BTC price and
+  # difficulty barely move day to day, and the health-check card will show
+  # the stale timestamp so it's visible.
+  - id: avalon_daily_breakeven_pull
+    alias: "Avalon: Periodic Breakeven Pull"
+    mode: single
+    trigger:
+      # v6.10: every 4 hours instead of daily at midnight. CoinGecko free
+      # tier is 50 calls/min — 6 fetches/day is well under any limit. Catches
+      # intraday BTC moves and difficulty adjustments that the old midnight-
+      # only pull missed for up to 24h. Manual button still works via the
+      # second trigger.
+      - platform: time_pattern
+        hours: "/4"
+      - platform: state
+        entity_id: input_button.update_breakeven_now
+    action:
+      - service: logbook.log
+        data:
+          name: "Avalon Miner"
+          message: "BREAKEVEN PULL — starting daily fetch (CoinGecko + mempool.space)"
+      - repeat:
+          sequence:
+            - service: shell_command.mining_breakeven_fetch
+            - delay: "00:00:05"
+            - service: homeassistant.update_entity
+              target:
+                entity_id: sensor.bitcoin_network
+            - delay: "00:00:55"
+          until:
+            - condition: template
+              value_template: >-
+                {{ (is_state_attr('sensor.bitcoin_network', 'coingecko_ok', true)
+                    and is_state_attr('sensor.bitcoin_network', 'mempool_ok', true))
+                   or repeat.index >= 10 }}
+      - service: logbook.log
+        data:
+          name: "Avalon Miner"
+          message: >-
+            BREAKEVEN PULL — finished after {{ repeat.index }} attempt(s).
+            CoinGecko ok: {{ state_attr('sensor.bitcoin_network', 'coingecko_ok') }}.
+            mempool ok: {{ state_attr('sensor.bitcoin_network', 'mempool_ok') }}.
+            BTC: {{ states('sensor.bitcoin_network') }} AUD.
+            Network: {{ state_attr('sensor.bitcoin_network', 'network_hashrate_eh') }} EH/s.
+
+  # === HEAT BOOST — START (v6.7) ===
+  # Trigger: input_boolean.avalon_boost_now turned ON (from dashboard button).
+  # Action: kick off the 45-min timer. The timer's expiry handler turns the
+  # input_boolean back off, ending the boost cleanly via the state machine.
+  - id: avalon_boost_start
+    alias: "Avalon: Boost Start"
+    mode: single
+    trigger:
+      - platform: state
+        entity_id: input_boolean.avalon_boost_now
+        from: "off"
+        to: "on"
+    action:
+      - service: timer.start
+        target:
+          entity_id: timer.avalon_boost
+        data:
+          # v6.10: duration is now tunable via input_number.boost_duration_min
+          # slider on the dashboard Settings card. The timer entity's configured
+          # 45min default is overridden by this service call.
+          duration: "{{ '00:%02d:00' | format(states('input_number.boost_duration_min') | int(45)) }}"
+      - service: logbook.log
+        data:
+          name: "Avalon Miner"
+          message: >-
+            BOOST STARTED — manual heat boost for
+            {{ states('input_number.boost_duration_min') | int(45) }} min (810W mining mode).
+
+  # === HEAT BOOST — EXPIRY (v6.7) ===
+  # When the 45-min timer naturally finishes, clear the boost flag. The next
+  # mining_state evaluation falls through to the normal heat priorities
+  # (heat_sub == hold/boost) and resumes whatever the thermostat would do.
+  - id: avalon_boost_expire
+    alias: "Avalon: Boost Expiry"
+    mode: single
+    trigger:
+      - platform: event
+        event_type: timer.finished
+        event_data:
+          entity_id: timer.avalon_boost
+    action:
+      - service: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.avalon_boost_now
+      - service: logbook.log
+        data:
+          name: "Avalon Miner"
+          message: "BOOST EXPIRED — 45 min elapsed, returning to auto thermostat."
+
+  # === HEAT BOOST — EMERGENCY-HOT CANCEL (v6.7) ===
+  # If mining_state hits emergency_hot mid-boost (room reached 24.5°C),
+  # cancel the boost entirely — the boost did its job. Without this, the
+  # priority chain would naturally flap: hot ceiling stops the miner,
+  # room cools below 24.5, boost row 6 fires again, room reheats to 24.5,
+  # cycle repeats until the timer expires.
+  - id: avalon_boost_emergency_cancel
+    alias: "Avalon: Boost Emergency Cancel"
+    mode: single
+    trigger:
+      - platform: state
+        entity_id: sensor.mining_state
+        to: emergency_hot
+    condition:
+      - condition: state
+        entity_id: input_boolean.avalon_boost_now
+        state: "on"
+    action:
+      - service: timer.cancel
+        target:
+          entity_id: timer.avalon_boost
+      - service: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.avalon_boost_now
+      - service: logbook.log
+        data:
+          name: "Avalon Miner"
+          message: >-
+            BOOST CANCELLED — room hit 24.5°C hot ceiling mid-boost.
+            Boost did its job; returning to auto thermostat.

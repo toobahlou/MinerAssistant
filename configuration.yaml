@@ -1,0 +1,102 @@
+# =============================================================================
+# HOME ASSISTANT — CONFIGURATION.YAML
+# =============================================================================
+# Keep this file minimal. All Avalon miner logic lives in:
+# packages/avalon_solar_mining.yaml
+#
+# Last updated: May 2026 (v6.6 — Shelly migration, Aqara removed)
+# =============================================================================
+default_config:
+
+homeassistant:
+  packages: !include_dir_named packages
+  customize: !include customize.yaml
+
+automation: !include automations.yaml
+
+# Recorder — track Avalon-related entities for history
+recorder:
+  include:
+    entities:
+      # --- Solar & grid inputs ---
+      - sensor.solar_power_3min_average
+      - sensor.envoy_122427013356_current_power_production
+      - sensor.amber_general_price
+      - sensor.amber_price_cached          # v6.4 trigger-based persistent cache
+      - sensor.amber_price_effective       # v6.4 live-or-cached SSOT
+      - sensor.amber_general_price_descriptor
+      - binary_sensor.amber_price_spike
+      - binary_sensor.amber_spike_forecast_12hr
+      - sensor.amber_renewables
+      # --- State machine & derivatives ---
+      - sensor.mining_state
+      - binary_sensor.mining_conditions_met
+      - sensor.mining_target_mode
+      # --- Breakeven + BTC + miner stats ---
+      - sensor.mining_breakeven
+      - sensor.mining_breakeven_night
+      - sensor.bitcoin_network
+      - sensor.avalon_miner_stats
+      - sensor.mining_renewables_pct
+      - sensor.avalon_power_draw
+      # --- Master toggles ---
+      - input_boolean.avalon_auto_mining
+      - input_boolean.avalon_auto_solar
+      - input_boolean.avalon_lcd            # v6.11 Display preference
+      # --- Heating (NEW in v4, v6.3 cache layer) ---
+      - sensor.bedroom_temp_cached         # v6.3 trigger-based persistent cache
+      - sensor.bedroom_temp_effective      # v6.3 live-or-cached SSOT
+      - binary_sensor.heating_conditions_met
+      - input_boolean.avalon_auto_heating
+      - input_number.heating_target
+
+# === Command Line Sensors ===
+command_line:
+  - sensor:
+      name: "Bitcoin Network"
+      # v6.5: default (no --fetch) mode just READS the cache file the
+      # daily automation writes — no API call on this poll. The real
+      # fetch is done once a day by avalon_daily_breakeven_pull. The
+      # automation force-updates this entity after each fetch so the
+      # value refreshes immediately; scan_interval is just a slow
+      # safety re-read since the file only changes once daily.
+      command: "/bin/bash -c 'python3 /config/scripts/mining_breakeven.py'"
+      command_timeout: 25
+      value_template: "{{ value_json.btc_price_aud }}"
+      unit_of_measurement: "AUD"
+      json_attributes:
+        - btc_price_aud
+        - network_hashrate_eh
+        - coingecko_ok
+        - mempool_ok
+        - last_fetch_iso
+        - data_age_hours
+      scan_interval: 1800
+
+  - sensor:
+      name: "Avalon Miner Stats"
+      command: "/bin/bash -c 'python3 /config/scripts/avalon_cgminer.py'"
+      value_template: "{{ value_json.hashrate_5m_ths }}"
+      unit_of_measurement: "TH/s"
+      json_attributes:
+        - hashrate_ths
+        - hashrate_5m_ths
+        - chip_temp
+        - inlet_temp
+        - outlet_temp
+        - board_temp
+        - max_temp
+        - fan_rpm
+        - fan_pct
+        - power_w
+        - efficiency_wth
+        - frequency
+        - work_mode
+        - lcd_onoff
+        - uptime_str
+        - accepted
+        - rejected
+        - api_reachable
+        - online
+        - error
+      scan_interval: 10
