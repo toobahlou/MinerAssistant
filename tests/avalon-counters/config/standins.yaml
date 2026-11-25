@@ -1,0 +1,33 @@
+# TEST ONLY. Stand-ins for the box's real inputs, same entity ids. Lives under tests/, never in the package.
+input_number:
+  test_power_w: {name: test power W, min: 0, max: 2000, step: 1, mode: box}
+  test_price: {name: test price, min: -1, max: 5, step: 0.001, mode: box}
+  test_renew: {name: test renewables, min: 0, max: 100, step: 1, mode: box}
+input_boolean:
+  test_heat: {name: test heat wanted}
+  test_price_ok: {name: test price readable}
+  test_renew_ok: {name: test renewables readable}
+template:
+  - sensor:
+      - name: "Avalon Power Draw"
+        unique_id: standin_avalon_power_draw
+        unit_of_measurement: "W"
+        device_class: power
+        state_class: measurement
+        state: "{{ states('input_number.test_power_w') }}"
+      - name: "Amber General Price"
+        unique_id: standin_amber_general_price
+        unit_of_measurement: "$/kWh"
+        state_class: measurement
+        availability: "{{ is_state('input_boolean.test_price_ok', 'on') }}"
+        state: "{{ states('input_number.test_price') }}"
+      - name: "Amber Renewables"
+        unique_id: standin_amber_renewables
+        unit_of_measurement: "%"
+        state_class: measurement
+        availability: "{{ is_state('input_boolean.test_renew_ok', 'on') }}"
+        state: "{{ states('input_number.test_renew') }}"
+  - binary_sensor:
+      - name: "Heating Conditions Met"
+        unique_id: standin_heating_conditions_met
+        state: "{{ is_state('input_boolean.test_heat', 'on') }}"

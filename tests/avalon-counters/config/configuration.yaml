@@ -1,0 +1,15 @@
+# TEST ONLY. Throwaway HA config. The harness copies this plus the stand-ins and the package under test.
+default_config:
+
+homeassistant:
+  name: avalon-p2-test
+  unit_system: metric
+  time_zone: Australia/Sydney
+  currency: AUD
+  packages: !include_dir_named packages
+
+# The harness fills this list from docs/avalon_display_recorder_lines.yaml plus the four stand-in ids.
+recorder:
+  include:
+    entities:
+#RECORDER_ENTITIES#

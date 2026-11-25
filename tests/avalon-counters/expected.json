@@ -1,0 +1,38 @@
+{
+  "_note": "Expected values, written BEFORE the first run. per_hour = how much each counter must grow per hour of that phase (kWh, hours, cents). The harness scales by the phase length. Counters not listed must not move.",
+  "window_s": 60,
+  "tick_s": 10,
+  "base_inputs": {"power_w": 0, "price": 0.20, "price_ok": true, "renewables": 40, "renew_ok": true, "heat": true, "site": "Bedroom"},
+  "tolerance": {"abs": 0.000004, "rel": 0.002},
+  "tests": [
+    {"id": 1, "name": "800 W, $0.20/kWh, 40% renewable, bedroom, heat on",
+     "phases": [{"set": {"power_w": 800},
+       "per_hour": {"kwh": 0.80, "hours": 1.00, "heat_kwh": 0.80, "grid_ren_kwh": 0.32, "grid_other_kwh": 0.48, "cost_cents": 16.0}}]},
+    {"id": 2, "name": "price -$0.05/kWh: cost goes down",
+     "phases": [{"set": {"power_w": 800, "price": -0.05},
+       "per_hour": {"kwh": 0.80, "hours": 1.00, "heat_kwh": 0.80, "grid_ren_kwh": 0.32, "grid_other_kwh": 0.48, "cost_cents": -4.0}}]},
+    {"id": 3, "name": "price unavailable: cost unchanged, cost-not-known grows",
+     "phases": [{"set": {"power_w": 800, "price_ok": false},
+       "per_hour": {"kwh": 0.80, "hours": 1.00, "heat_kwh": 0.80, "grid_ren_kwh": 0.32, "grid_other_kwh": 0.48, "cost_unknown_kwh": 0.80}}]},
+    {"id": 4, "name": "site Not set: not attributed grows, grid rows unchanged",
+     "phases": [{"set": {"power_w": 800, "site": "Not set"},
+       "per_hour": {"kwh": 0.80, "hours": 1.00, "heat_kwh": 0.80, "unattributed_kwh": 0.80, "cost_unknown_kwh": 0.80}}]},
+    {"id": 5, "name": "heat wanted off: heat unchanged",
+     "phases": [{"set": {"power_w": 800, "heat": false},
+       "per_hour": {"kwh": 0.80, "hours": 1.00, "grid_ren_kwh": 0.32, "grid_other_kwh": 0.48, "cost_cents": 16.0}}]},
+    {"id": 6, "name": "toggle Bedroom -> Garage mid-run, then toggle survives a restart",
+     "phases": [
+       {"set": {"power_w": 800, "site": "Bedroom"},
+        "per_hour": {"kwh": 0.80, "hours": 1.00, "heat_kwh": 0.80, "grid_ren_kwh": 0.32, "grid_other_kwh": 0.48, "cost_cents": 16.0}},
+       {"set": {"site": "Garage"},
+        "per_hour": {"kwh": 0.80, "hours": 1.00, "heat_kwh": 0.80, "unattributed_kwh": 0.80, "cost_unknown_kwh": 0.80}}],
+     "after_restart": {"input_select.avalon_miner_site": "Garage", "sensor.avalon_display_site": "garage"}},
+    {"id": 7, "name": "HA restart mid-run: no reset, no double count (downtime is not counted by design)",
+     "kind": "restart_mid_run", "pre_seconds": 120, "set": {"power_w": 800},
+     "per_hour": {"kwh": 0.80, "hours": 1.00, "heat_kwh": 0.80, "grid_ren_kwh": 0.32, "grid_other_kwh": 0.48, "cost_cents": 16.0},
+     "tick_slack_s": 12},
+    {"id": 8, "name": "renewables unreadable: grid unsplit grows, renewable and other do not",
+     "phases": [{"set": {"power_w": 800, "renew_ok": false},
+       "per_hour": {"kwh": 0.80, "hours": 1.00, "heat_kwh": 0.80, "grid_unsplit_kwh": 0.80, "cost_cents": 16.0}}]}
+  ]
+}
