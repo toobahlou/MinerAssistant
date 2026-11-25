@@ -1,0 +1,57 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Avalon card element harness</title>
+<!--
+  Test page. Not served by HA. Mounts the real <avalon-card> element against a FAKE hass whose callWS answers from fixtures.js.
+  ?f=winter   fixture to serve (default winter). Fetches nothing. Open over file:// from the repo.
+  The element reads the real clock for "today", so fixture days are laid onto this week from Monday.
+-->
+<style>body{margin:0;padding:20px;background:#0a1224;color:#e8eef8}</style>
+<div id="root"></div>
+<script src="fixtures.js"></script>
+<script src="../../www/avalon-card/avalon-card.js"></script>
+<script>
+  (function () {
+    var q = new URLSearchParams(location.search);
+    var fx = window.AVALON_FIXTURES.fixtures[q.get('f') || 'winter'].input;
+    var P = 'sensor.avalon_display_';
+    var now = new Date();
+    var idx = (now.getDay() + 6) % 7;
+    var monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - idx);
+    var calls = [];
+
+    function at(dayIdx, hour) { return new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + dayIdx, hour).getTime(); }
+
+    // Past days: whole-day figures as one row at noon. Today: figures at noon, hours counter spread by the hourly mined values.
+    function counters() {
+      var out = {};
+      window.AvalonCard.COUNTERS.forEach(function (n) { out[P + n] = []; });
+      for (var d = 0; d <= idx; d++) {
+        var day = d === idx ? fx.today : (fx.week || [])[d];
+        if (!day) continue;
+        window.AvalonCard.COUNTERS.forEach(function (n) {
+          if (typeof day[n] !== 'number') return;
+          if (n === 'hours' && d === idx && day.hourly) {
+            day.hourly.forEach(function (h, i) { out[P + n].push({ start: at(d, i), change: h.mined }); });   // HA writes zero rows too
+          } else out[P + n].push({ start: at(d, 12), change: day[n] });
+        });
+      }
+      return out;
+    }
+    function prices() {
+      var rows = [];
+      if (fx.today && fx.today.hourly) fx.today.hourly.forEach(function (h, i) { if (h.price !== null) rows.push({ start: at(idx, i), mean: h.price }); });
+      return { 'sensor.amber_general_price': rows };
+    }
+    var hass = { callWS: function (m) { calls.push(m); return Promise.resolve(m.types[0] === 'change' ? counters() : prices()); } };
+
+    var el = document.createElement('avalon-card');
+    el.setConfig({});
+    document.getElementById('root').appendChild(el);
+    el.hass = hass;
+    setTimeout(function () {
+      var one = el.shadowRoot.querySelector('.one');
+      document.title = 'ELEMENT calls=' + calls.length + ' sentence=' + (one ? one.textContent : 'NONE');
+    }, 500);
+  })();
+</script>

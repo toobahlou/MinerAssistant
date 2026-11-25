@@ -8,10 +8,15 @@ const card = require(path.join(__dirname, '..', '..', 'www', 'avalon-card', 'ava
 const { buildModel } = card;
 
 let doors = 0, failed = 0;
+const pending = [];
 function door(name, fn) {
   doors++;
-  try { fn(); console.log('ok   ' + name); }
-  catch (e) { failed++; console.log('FAIL ' + name + '\n       ' + String(e.message).split('\n').join('\n       ')); }
+  const bad = (e) => { failed++; console.log('FAIL ' + name + '\n       ' + String(e.message).split('\n').join('\n       ')); };
+  try {
+    const r = fn();
+    if (r && typeof r.then === 'function') pending.push(r.then(() => console.log('ok   ' + name), bad));
+    else console.log('ok   ' + name);
+  } catch (e) { bad(e); }
 }
 
 const text = (m) => m.rows.map((r) => r.text);
@@ -231,5 +236,65 @@ door('every fixture builds a model with a six-row key, a 24-bar or strip chart, 
   });
 });
 
-console.log('\n' + (doors - failed) + '/' + doors + ' doors green' + (failed ? ', ' + failed + ' FAILED' : ''));
-process.exit(failed ? 1 : 0);
+// ---------- 8. statistics in (adapter + call shape), HA 2026.11.3
+const { statsToInput, loadInput, COUNTERS } = card;
+const NOW = new Date(2026, 10, 25, 15, 0, 0);      // Wednesday 25/11/2026, local
+const H = (day, hour) => new Date(2026, 10, day, hour, 0, 0).getTime();   // epoch ms, as HA sends start
+const PFX = 'sensor.avalon_display_';
+
+door('call shape: two recorder/statistics_during_period calls, hour period, change for counters, mean for price', () => {
+  const calls = [];
+  const hass = { callWS: (m) => { calls.push(m); return Promise.resolve({}); } };
+  return loadInput(hass, {}, NOW).then(() => {
+    assert.strictEqual(calls.length, 2);
+    calls.forEach((c) => { assert.strictEqual(c.type, 'recorder/statistics_during_period'); assert.strictEqual(c.period, 'hour'); });
+    assert.deepStrictEqual(calls[0].types, ['change']);
+    assert.deepStrictEqual(calls[0].statistic_ids, COUNTERS.map((n) => PFX + n));
+    assert.deepStrictEqual(calls[1].types, ['mean']);
+    assert.deepStrictEqual(calls[1].statistic_ids, ['sensor.amber_general_price']);
+    assert.strictEqual(new Date(calls[0].start_time).getTime(), new Date(2026, 10, 23).getTime(), 'starts Monday 00:00');
+  });
+});
+door('Amber $0.20/kWh mean for an hour draws a 20c bar; -$0.02 draws -2c', () => {
+  const price = { 'sensor.amber_general_price': [{ start: H(25, 10), mean: 0.2 }, { start: H(25, 11), mean: -0.02 }] };
+  const counters = {};
+  counters[PFX + 'kwh'] = [{ start: H(25, 10), change: 0.8 }];
+  counters[PFX + 'hours'] = [{ start: H(25, 10), change: 1 }];
+  const input = statsToInput(counters, price, {}, NOW);
+  assert.strictEqual(input.todayIndex, 2);
+  assert.strictEqual(input.today.hourly[10].price, 0.2);
+  assert.strictEqual(input.today.hourly[10].mined, 1);
+  const bars = buildModel(input).chart.bars;
+  assert.ok(Math.abs(bars[10].cents - 20) < 1e-9, 'bar 10 cents ' + bars[10].cents);
+  assert.ok(Math.abs(bars[11].cents + 2) < 1e-9, 'bar 11 cents ' + bars[11].cents);
+});
+door('hourly rows add up into days; a day with no rows is null, a counter with no rows is null (never a zero)', () => {
+  const counters = {};
+  counters[PFX + 'kwh'] = [{ start: H(23, 9), change: 0.5 }, { start: H(23, 10), change: 0.7 }, { start: H(25, 9), change: 0.4 }];
+  const input = statsToInput(counters, {}, {}, NOW);
+  assert.ok(Math.abs(input.week[0].kwh - 1.2) < 1e-9, 'Monday 1.2 kWh');
+  assert.strictEqual(input.week[1], null);
+  assert.ok(Math.abs(input.today.kwh - 0.4) < 1e-9);
+  assert.strictEqual(input.today.solar_kwh, null);
+});
+door('row starts as ISO strings read the same as epoch ms', () => {
+  const counters = {};
+  counters[PFX + 'kwh'] = [{ start: new Date(H(25, 9)).toISOString(), change: 0.4 }];
+  assert.ok(Math.abs(statsToInput(counters, {}, {}, NOW).today.kwh - 0.4) < 1e-9);
+});
+door('config overrides the entity prefix and the price entity', () => {
+  const counters = { 'sensor.x_kwh': [{ start: H(25, 9), change: 2 }] };
+  const price = { 'sensor.p': [{ start: H(25, 9), mean: 0.1 }] };
+  const i = statsToInput(counters, price, { entity_prefix: 'sensor.x_', price_entity: 'sensor.p' }, NOW);
+  assert.strictEqual(i.today.kwh, 2);
+  assert.strictEqual(i.today.hourly[9].price, 0.1);
+});
+door('a failed statistics call rejects, so the element draws unavailable instead of a guess', () => {
+  const hass = { callWS: () => Promise.reject(new Error('no')) };
+  return loadInput(hass, {}, NOW).then(() => { throw new Error('should reject'); }, () => {});
+});
+
+Promise.all(pending).then(() => {
+  console.log('\n' + (doors - failed) + '/' + doors + ' doors green' + (failed ? ', ' + failed + ' FAILED' : ''));
+  process.exit(failed ? 1 : 0);
+});

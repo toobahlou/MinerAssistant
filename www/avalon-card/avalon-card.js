@@ -5,7 +5,7 @@
  * Three separable parts in this one file:
  *   buildModel(input, config)  pure. Counter figures in, everything the card shows out. No DOM, no HA.
  *   render(model)              returns the SVG/HTML string. No sums.
- *   <avalon-card>              (added in C3) fetches statistics through the hass object, calls the two above.
+ *   <avalon-card>              fetches statistics through the hass object (callWS), calls the two above.
  *
  * Design source: PLANS/AVALON_DECISION_SPEC_V1.md 14.20 and 14.21 (frozen), build plan 7.1 (ruled in words).
  * The three kinds of "nothing" (14.21):  0% = measured and it was none.  A dash = nothing to take a share of.
@@ -569,7 +569,141 @@
       '</div>';
   }
 
-  var api = { buildModel: buildModel, render: render, CSS: CSS, DEFAULTS: DEFAULTS };
+  // ---------------------------------------------------------------- data in (HA statistics)
+  //
+  // Call shape, HA 2026.11.3 (recorder/websocket_api.py, ws_handle_get_statistics_during_period):
+  //   { type: 'recorder/statistics_during_period', start_time, end_time, statistic_ids: [...], period: 'hour', types: [...] }
+  // Reply: { <statistic_id>: [ { start, end, change|mean ... } ] }; start/end are epoch milliseconds (an ISO string is tolerated).
+  // Two calls: counters use 'change' (energy added in the hour), the Amber price uses 'mean' (hourly average, $/kWh).
+
+  var COUNTERS = ['kwh', 'hours', 'heat_kwh', 'solar_kwh', 'battery_kwh', 'grid_ren_kwh', 'grid_other_kwh',
+                  'grid_unsplit_kwh', 'unattributed_kwh', 'cost_cents', 'cost_unknown_kwh'];
+
+  var LOAD_DEFAULTS = {
+    entity_prefix: 'sensor.avalon_display_',
+    price_entity: 'sensor.amber_general_price'
+  };
+
+  function ms(v) {
+    if (typeof v === 'number') return v;
+    var t = Date.parse(v);
+    return isFinite(t) ? t : null;
+  }
+
+  function dayKey(d) {
+    return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
+  }
+
+  function sumInto(acc, key, v) {
+    var n = num(v);
+    if (n === null) return;
+    acc[key] = (acc[key] === undefined ? 0 : acc[key]) + n;
+  }
+
+  // Pure. Turns the two statistics replies into buildModel's input. A counter with no rows is null, never 0.
+  function statsToInput(counterReply, priceReply, cfg, now) {
+    cfg = cfg || {};
+    var prefix = cfg.entity_prefix || LOAD_DEFAULTS.entity_prefix;
+    var priceId = cfg.price_entity || LOAD_DEFAULTS.price_entity;
+    var todayIndex = (now.getDay() + 6) % 7;
+    var monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - todayIndex);
+    var days = [];                                   // Monday first
+    for (var i = 0; i < 7; i++) days.push({});
+    var todayHours = [];
+    for (var h = 0; h < 24; h++) todayHours.push({ price: null, mined: 0 });
+    var todayKey = dayKey(now);
+
+    COUNTERS.forEach(function (name) {
+      var rows = (counterReply || {})[prefix + name] || [];
+      rows.forEach(function (r) {
+        var t = ms(r.start);
+        if (t === null) return;
+        var d = new Date(t);
+        var idx = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - monday) / 86400000);
+        if (idx < 0 || idx > 6) return;
+        sumInto(days[idx], name, r.change);
+        if (dayKey(d) === todayKey && name === 'hours' && num(r.change) !== null) todayHours[d.getHours()].mined = clamp01(r.change);
+      });
+    });
+
+    ((priceReply || {})[priceId] || []).forEach(function (r) {
+      var t = ms(r.start);
+      if (t === null || num(r.mean) === null) return;
+      var d = new Date(t);
+      if (dayKey(d) === todayKey) todayHours[d.getHours()].price = r.mean;   // $/kWh, as Amber sends it
+    });
+
+    function dayOrNull(acc) {
+      var any = false, out = {};
+      COUNTERS.forEach(function (n) { out[n] = acc[n] === undefined ? null : acc[n]; if (acc[n] !== undefined) any = true; });
+      return any ? out : null;
+    }
+
+    var week = days.map(dayOrNull);
+    var today = week[todayIndex];
+    if (today) today.hourly = todayHours;
+    return { todayIndex: todayIndex, today: today, week: week };
+  }
+
+  // Reads through the hass object only (callWS = HA's own websocket, the same one the frontend uses). Returns a promise of input.
+  function loadInput(hass, cfg, now) {
+    cfg = cfg || {};
+    var prefix = cfg.entity_prefix || LOAD_DEFAULTS.entity_prefix;
+    var priceId = cfg.price_entity || LOAD_DEFAULTS.price_entity;
+    var todayIndex = (now.getDay() + 6) % 7;
+    var start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - todayIndex).toISOString();
+    var end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).toISOString();
+    var ids = COUNTERS.map(function (n) { return prefix + n; });
+    var counters = hass.callWS({ type: 'recorder/statistics_during_period', start_time: start, end_time: end,
+                                 statistic_ids: ids, period: 'hour', types: ['change'] });
+    var price = hass.callWS({ type: 'recorder/statistics_during_period', start_time: start, end_time: end,
+                              statistic_ids: [priceId], period: 'hour', types: ['mean'] });
+    return Promise.all([counters, price]).then(function (r) { return statsToInput(r[0], r[1], cfg, now); });
+  }
+
+  // ---------------------------------------------------------------- the element
+
+  var REFRESH_MS = 5 * 60 * 1000;
+
+  if (typeof customElements !== 'undefined' && typeof HTMLElement !== 'undefined' && !customElements.get('avalon-card')) {
+    class AvalonCard extends HTMLElement {
+      constructor() {
+        super();
+        this._cfg = {};
+        this._last = 0;
+        this._busy = false;
+        this._root = this.attachShadow({ mode: 'open' });
+      }
+      setConfig(config) {
+        this._cfg = config || {};
+        this._last = 0;
+      }
+      getCardSize() { return 8; }
+      set hass(hass) {
+        this._hass = hass;
+        var now = Date.now();
+        if (this._busy || now - this._last < REFRESH_MS) return;
+        this._busy = true;
+        this._last = now;
+        var self = this;
+        loadInput(hass, this._cfg, new Date()).then(function (input) {
+          self._draw(buildModel(input, self._cfg));
+        }, function () {
+          self._draw(buildModel({ todayIndex: 0, today: null, week: [] }, self._cfg));   // unreadable = "not measured", never a guess
+        }).then(function () { self._busy = false; });
+      }
+      _draw(model) {
+        this._root.innerHTML = '<style>' + CSS + '</style>' + render(model);
+      }
+    }
+    customElements.define('avalon-card', AvalonCard);
+    if (typeof window !== 'undefined') {
+      window.customCards = window.customCards || [];
+      window.customCards.push({ type: 'avalon-card', name: 'Avalon card', description: 'Mining today: sources, price, week. Read-only.' });
+    }
+  }
+
+  var api = { buildModel: buildModel, render: render, CSS: CSS, DEFAULTS: DEFAULTS, statsToInput: statsToInput, loadInput: loadInput, COUNTERS: COUNTERS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.AvalonCard = api;
 })(typeof window !== 'undefined' ? window : this);
