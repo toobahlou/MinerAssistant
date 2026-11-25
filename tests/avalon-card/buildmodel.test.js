@@ -1,0 +1,235 @@
+// Node test for buildModel(). Run from the repo root:  node tests/avalon-card/buildmodel.test.js
+// No dependencies, no HA, no network. Exit code 0 = every door green.
+'use strict';
+const assert = require('assert');
+const path = require('path');
+const { fixtures: F } = require('./fixtures.js');
+const card = require(path.join(__dirname, '..', '..', 'www', 'avalon-card', 'avalon-card.js'));
+const { buildModel } = card;
+
+let doors = 0, failed = 0;
+function door(name, fn) {
+  doors++;
+  try { fn(); console.log('ok   ' + name); }
+  catch (e) { failed++; console.log('FAIL ' + name + '\n       ' + String(e.message).split('\n').join('\n       ')); }
+}
+
+const text = (m) => m.rows.map((r) => r.text);
+const DASH = '–';
+const NM = 'not measured';
+const FOOT = "kWh is the miner's own power figure, not a metered plug.";
+
+// ---------- 1. the three menu14 cards
+door('winter: rows, centre, sentence as drawn', () => {
+  const m = buildModel(F.winter.input);
+  assert.strictEqual(m.state, 'ok');
+  assert.deepStrictEqual(text(m), ['0%', '0%', '38%', '62%', '100%', '6 of 24']);
+  assert.deepStrictEqual(m.rows.map((r) => r.label), ['Solar', 'Battery', 'Grid (renewable)', 'Grid (not renewable)', 'Heat', 'Hours mined']);
+  assert.strictEqual(m.kwhText, '2.6 kWh used');
+  assert.strictEqual(m.centre.text, '21.5c');
+  assert.strictEqual(m.centre.sub, 'avg c/kWh');
+  assert.strictEqual(m.sentence, '38% renewable, at 21.5c a kWh, over 6 hours of mining.');
+  assert.strictEqual(m.footer, FOOT);
+});
+door('cloudy: paid 6.4c (solar and battery at 0c), 69% renewable', () => {
+  const m = buildModel(F.cloudy.input);
+  assert.deepStrictEqual(text(m), ['45%', '10%', '14%', '31%', '0%', '7.3 of 24']);
+  assert.strictEqual(m.centre.text, '6.4c');
+  assert.strictEqual(m.sentence, '69% renewable, at 6.4c a kWh, over 7.3 hours of mining.');
+  assert.strictEqual(m.kwhText, '3.1 kWh used');
+});
+door('sunny: paid 0.2c, 97% renewable', () => {
+  const m = buildModel(F.sunny.input);
+  assert.deepStrictEqual(text(m), ['90%', '6%', '1%', '3%', '0%', '7.3 of 24']);
+  assert.strictEqual(m.centre.text, '0.2c');
+  assert.strictEqual(m.sentence, '97% renewable, at 0.2c a kWh, over 7.3 hours of mining.');
+});
+door('ring slices run clockwise solar, battery, renewable grid, other grid and close to 1', () => {
+  const m = buildModel(F.cloudy.input);
+  assert.strictEqual(m.ring.kind, 'ok');
+  assert.deepStrictEqual(m.ring.slices.map((s) => s.id), ['solar', 'battery', 'grid_renewable', 'grid_other']);
+  assert.strictEqual(m.ring.slices[0].from, 0);
+  for (let i = 1; i < 4; i++) assert.ok(Math.abs(m.ring.slices[i].from - m.ring.slices[i - 1].to) < 1e-9);
+  assert.ok(Math.abs(m.ring.slices[3].to - 1) < 1e-9);
+  assert.ok(Math.abs(m.ring.hours - 7.3 / 24) < 1e-9);
+  assert.strictEqual(m.ring.heat, 0);
+});
+door('bars: Amber $/kWh becomes cents (0.142 $ -> 14.2c) and mined hours sum to the day', () => {
+  const m = buildModel(F.cloudy.input);
+  assert.strictEqual(m.chart.kind, 'bars');
+  assert.strictEqual(m.chart.bars.length, 24);
+  assert.strictEqual(m.chart.bars[13].cents, 11);       // C_PRICE[13] = 11c, fixture holds 0.11
+  assert.strictEqual(m.chart.bars[7].cents, 38);
+  const mined = m.chart.bars.reduce((s, b) => s + b.mined, 0);
+  assert.ok(Math.abs(mined - 7.3) < 1e-9, 'mined ' + mined);
+  assert.strictEqual(m.chart.hint, 'green = mining');
+  assert.strictEqual(m.chart.paidText, 'paid 6.4c');
+  assert.strictEqual(m.chart.highest.text, 'highest 46c');
+  assert.strictEqual(m.chart.lowest.text, 'lowest 11c');
+});
+door('cost counter is cents, price series is dollars: no double conversion', () => {
+  const m = buildModel(F.winter.input);
+  assert.strictEqual(F.winter.input.today.hourly[0].price, 0.21);   // dollars in
+  assert.strictEqual(m.chart.bars[0].cents, 21);                    // cents out
+  assert.strictEqual(m.centre.text, '21.5c');                       // counter already cents
+});
+
+// ---------- 2. not measured (menu14)
+door('not measured: four rows say not measured, heat/hours real, ring dashed, centre dash', () => {
+  const m = buildModel(F.not_measured.input);
+  assert.deepStrictEqual(text(m), [NM, NM, NM, NM, '0%', '7.3 of 24']);
+  assert.deepStrictEqual(m.rows.slice(0, 4).map((r) => r.kind), ['nm', 'nm', 'nm', 'nm']);
+  assert.strictEqual(m.ring.kind, 'nm');
+  assert.deepStrictEqual(m.ring.slices, []);
+  assert.ok(Math.abs(m.ring.hours - 7.3 / 24) < 1e-9);
+  assert.strictEqual(m.centre.text, DASH);
+  assert.strictEqual(m.centre.dim, true);
+  assert.strictEqual(m.kwhText, '3.1 kWh used');
+  assert.strictEqual(m.sentence, '7.3 hours of mining on 3.1 kWh. Power source and price are not measured yet.');
+});
+door('not measured: chart is the plain 24 hour strip with the price note', () => {
+  const m = buildModel(F.not_measured.input);
+  assert.strictEqual(m.chart.kind, 'strip');
+  assert.strictEqual(m.chart.hint, 'green = mining');
+  assert.strictEqual(m.chart.note, 'Price: not measured. The bars need the price where the miner is plugged in.');
+  assert.strictEqual(m.chart.paid, null);
+});
+door('not measured: week days read as dashed outlines with the hours ring, then dots', () => {
+  const m = buildModel(F.not_measured.input);
+  assert.deepStrictEqual(m.week.map((d) => d.label), ['M', 'T', 'W', 'T', 'F', 'S', 'S']);
+  assert.deepStrictEqual(m.week.map((d) => d.ring && d.ring.kind), ['nm', 'nm', 'nm', null, null, null, null]);
+  assert.deepStrictEqual(m.week.map((d) => d.future), [false, false, false, true, true, true, true]);
+  assert.deepStrictEqual(m.week.map((d) => d.today), [false, false, true, false, false, false, false]);
+});
+
+// ---------- 3. off day and price-only-missing (menu15)
+door('off day: dashes not 0%, "0 of 24", "0 kWh used", centre dash, sentence', () => {
+  const m = buildModel(F.off_day.input);
+  assert.strictEqual(m.state, 'off');
+  assert.deepStrictEqual(text(m), [DASH, DASH, DASH, DASH, DASH, '0 of 24']);
+  assert.deepStrictEqual(m.rows.slice(0, 5).map((r) => r.kind), ['dash', 'dash', 'dash', 'dash', 'dash']);
+  assert.strictEqual(m.kwhText, '0 kWh used');
+  assert.strictEqual(m.centre.text, DASH);
+  assert.strictEqual(m.sentence, 'The miner did not run today.');
+});
+door('off day: empty solid track (not dashed), no heat arc, no hours arc; price bars grey, no paid level', () => {
+  const m = buildModel(F.off_day.input);
+  assert.strictEqual(m.ring.kind, 'off');
+  assert.deepStrictEqual(m.ring.slices, []);
+  assert.strictEqual(m.ring.heat, 0);
+  assert.strictEqual(m.ring.hours, 0);
+  assert.strictEqual(m.chart.kind, 'bars');
+  assert.strictEqual(m.chart.hint, 'no green bars = it did not mine');
+  assert.strictEqual(m.chart.paid, null);
+  assert.strictEqual(m.chart.paidText, null);
+  assert.ok(m.chart.bars.every((b) => b.mined === 0));
+  assert.strictEqual(m.chart.lowest.text, 'lowest 12c');
+  assert.strictEqual(m.chart.highest.text, 'highest 34c');
+});
+door('off day in the week reads as empty tracks, not as not measured and not as a dot', () => {
+  const m = buildModel(F.off_day.input);
+  assert.strictEqual(m.week[2].ring.kind, 'off');
+  assert.strictEqual(m.week[2].future, false);
+});
+door('price missing: percentages as normal, centre dash, strip + note, sentence', () => {
+  const m = buildModel(F.price_missing.input);
+  assert.deepStrictEqual(text(m), ['45%', '10%', '14%', '31%', '0%', '7.3 of 24']);
+  assert.strictEqual(m.ring.kind, 'ok');
+  assert.strictEqual(m.centre.text, DASH);
+  assert.strictEqual(m.centre.dim, true);
+  assert.strictEqual(m.chart.kind, 'strip');
+  assert.strictEqual(m.chart.note, 'Price: not measured. The bars need the price where the miner is plugged in.');
+  assert.strictEqual(m.sentence, '69% renewable, over 7.3 hours of mining. Price is not measured yet.');
+});
+
+// ---------- 4. ruled in words
+door('renewables % missing: grid rows not measured, solar/battery keep figures, grid is one dashed arc, sentence leaves out renewable', () => {
+  const m = buildModel(F.renewables_missing.input);
+  assert.deepStrictEqual(text(m), ['45%', '10%', NM, NM, '0%', '7.3 of 24']);
+  assert.deepStrictEqual(m.rows.slice(0, 4).map((r) => r.kind), ['pct', 'pct', 'nm', 'nm']);
+  assert.strictEqual(m.ring.kind, 'ren_missing');
+  assert.deepStrictEqual(m.ring.slices.map((s) => [s.id, !!s.dashed]), [['solar', false], ['battery', false], ['grid', true]]);
+  assert.ok(Math.abs(m.ring.slices[2].to - 1) < 1e-9);
+  assert.strictEqual(m.centre.text, '6.4c');                       // price unchanged
+  assert.strictEqual(m.sentence, 'Paid 6.4c a kWh, over 7.3 hours of mining.');
+  assert.ok(!/renewable/.test(m.sentence));
+});
+door('negative-price day: centre keeps its minus sign, bars below zero, paid level below zero', () => {
+  const m = buildModel(F.negative_price.input);
+  assert.strictEqual(m.centre.text, '-2.1c');
+  assert.strictEqual(m.chart.paid, -2.1);
+  assert.strictEqual(m.chart.paidText, 'paid -2.1c');
+  assert.strictEqual(m.chart.lowest.cents, -6);
+  assert.strictEqual(m.chart.lowest.text, 'lowest -6c');
+  assert.ok(m.chart.bars.some((b) => b.cents < 0));
+  assert.ok(m.chart.lo <= -6, 'axis reaches below the lowest bar: ' + m.chart.lo);
+  assert.ok(m.chart.ticks.indexOf(0) >= 0);
+  assert.strictEqual(m.sentence, '69% renewable, at -2.1c a kWh, over 7.3 hours of mining.');
+});
+
+// ---------- 5. mixed day, 5% as a config value
+door('mixed day at exactly 5% unattributed reads as measured', () => {
+  const m = buildModel(F.mixed_at_limit.input);
+  assert.strictEqual(m.ring.kind, 'ok');
+  assert.ok(m.rows.slice(0, 4).every((r) => r.kind === 'pct'));
+});
+door('mixed day over 5% unattributed reads not measured', () => {
+  const m = buildModel(F.mixed_over_limit.input);
+  assert.strictEqual(m.ring.kind, 'nm');
+  assert.ok(m.rows.slice(0, 4).every((r) => r.kind === 'nm'));
+  assert.strictEqual(m.centre.text, DASH);
+});
+door('the 5% is config: 10% threshold turns the 6% day back to measured; 1% turns the 5% day to not measured', () => {
+  assert.strictEqual(buildModel(F.mixed_over_limit.input, { nm_threshold: 0.10 }).ring.kind, 'ok');
+  assert.strictEqual(buildModel(F.mixed_at_limit.input, { nm_threshold: 0.01 }).ring.kind, 'nm');
+});
+door('default threshold is 0.05', () => {
+  assert.strictEqual(card.DEFAULTS.nm_threshold, 0.05);
+});
+
+// ---------- 6. week with days to come
+door('Monday: six dots, today first', () => {
+  const m = buildModel(F.week_all_to_come.input);
+  assert.deepStrictEqual(m.week.map((d) => d.future), [false, true, true, true, true, true, true]);
+  assert.ok(m.week.slice(1).every((d) => d.ring === null));
+  assert.strictEqual(m.week[0].today, true);
+  assert.strictEqual(m.week[0].ring.kind, 'ok');
+});
+door('Sunday: no dots; a past day with no figures is an unavailable ring, not a dot', () => {
+  const m = buildModel(F.week_complete.input);
+  assert.ok(m.week.every((d) => d.future === false));
+  assert.strictEqual(m.week[0].ring.kind, 'unavailable');
+  assert.strictEqual(m.week[6].today, true);
+});
+door('winter week: Monday ring carries its heat sliver and hours', () => {
+  const m = buildModel(F.winter.input);
+  assert.strictEqual(m.week[0].ring.kind, 'ok');
+  assert.ok(Math.abs(m.week[0].ring.heat - 0.82) < 1e-9);
+  assert.ok(Math.abs(m.week[0].ring.hours - 0.2) < 1e-9);
+});
+
+// ---------- 7. read-only, honest about junk
+door('no figures at all: unavailable state, no throw, no invented numbers', () => {
+  const m = buildModel({ todayIndex: 0, today: null, week: [] });
+  assert.strictEqual(m.state, 'unavailable');
+  assert.strictEqual(m.centre.text, DASH);
+  assert.ok(m.rows.every((r) => r.text === NM || r.text === DASH));
+});
+door('buildModel is pure: same input twice, deep-equal output, input not mutated', () => {
+  const before = JSON.stringify(F.cloudy.input);
+  const a = buildModel(F.cloudy.input), b = buildModel(F.cloudy.input);
+  assert.deepStrictEqual(a, b);
+  assert.strictEqual(JSON.stringify(F.cloudy.input), before);
+});
+door('every fixture builds a model with a six-row key, a 24-bar or strip chart, and seven week cells', () => {
+  Object.keys(F).forEach((k) => {
+    const m = buildModel(F[k].input);
+    assert.strictEqual(m.rows.length, 6, k);
+    assert.ok(m.chart.kind === 'bars' || m.chart.kind === 'strip', k);
+    assert.strictEqual(m.chart.bars.length, 24, k);
+    assert.strictEqual(m.week.length, 7, k);
+  });
+});
+
+console.log('\n' + (doors - failed) + '/' + doors + ' doors green' + (failed ? ', ' + failed + ' FAILED' : ''));
+process.exit(failed ? 1 : 0);
