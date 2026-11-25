@@ -294,6 +294,36 @@ door('a failed statistics call rejects, so the element draws unavailable instead
   return loadInput(hass, {}, NOW).then(() => { throw new Error('should reject'); }, () => {});
 });
 
+// ---------- 9. refresh never wedges (Uncle should-fix 1)
+door('a throw while drawing clears busy and draws unavailable; the next window loads again', () => {
+  const { refresh } = card;
+  let loads = 0, draws = [], throwOnce = true;
+  const hass = { callWS: () => { loads++; return Promise.resolve({}); } };
+  const draw = (model) => { draws.push(model.state); if (throwOnce) { throwOnce = false; throw new Error('render blew up'); } };
+  const ctl = { _cfg: {}, _last: 0, _busy: false };
+  const t0 = NOW.getTime();
+  return refresh(ctl, hass, draw, t0).then(() => {
+    assert.strictEqual(ctl._busy, false, 'busy cleared after a throw');
+    assert.strictEqual(loads, 2);   // two calls = one load
+    assert.strictEqual(refresh(ctl, hass, draw, t0 + 60000), null, 'inside 5 minutes: no reload');
+    return refresh(ctl, hass, draw, t0 + 5 * 60000 + 1);
+  }).then(() => {
+    assert.strictEqual(loads, 4, 'second window loaded again');
+    assert.strictEqual(draws.length, 3, 'drew: failed draw, unavailable draw, second window');
+    assert.strictEqual(draws[1], 'unavailable');
+  });
+});
+door('unavailable draw marks the real weekday, not Monday', () => {
+  const { refresh } = card;
+  const hass = { callWS: () => Promise.reject(new Error('no')) };
+  const seen = [];
+  return refresh({ _cfg: {}, _last: 0, _busy: false }, hass, (m) => seen.push(m), NOW.getTime()).then(() => {
+    assert.strictEqual(seen.length, 1);
+    assert.strictEqual(seen[0].state, 'unavailable');
+    assert.deepStrictEqual(seen[0].week.map((d) => d.today), [false, false, true, false, false, false, false]);
+  });
+});
+
 Promise.all(pending).then(() => {
   console.log('\n' + (doors - failed) + '/' + doors + ' doors green' + (failed ? ', ' + failed + ' FAILED' : ''));
   process.exit(failed ? 1 : 0);

@@ -665,6 +665,25 @@
 
   var REFRESH_MS = 5 * 60 * 1000;
 
+  // One refresh. ctl carries _cfg, _last, _busy. Whatever happens (a reject, or a throw while building or drawing),
+  // _busy is cleared and the unavailable state is drawn, so the next refresh window always loads again.
+  function refresh(ctl, hass, draw, nowMs) {
+    if (ctl._busy || nowMs - ctl._last < REFRESH_MS) return null;
+    ctl._busy = true;
+    ctl._last = nowMs;
+    var cfg = ctl._cfg;
+    function unavailable() {
+      var d = new Date(nowMs);
+      draw(buildModel({ todayIndex: (d.getDay() + 6) % 7, today: null, week: [] }, cfg));   // unreadable = "not measured", never a guess
+    }
+    function done() { ctl._busy = false; }
+    return loadInput(hass, cfg, new Date(nowMs)).then(function (input) {
+      draw(buildModel(input, cfg));
+    }).catch(function () {
+      unavailable();
+    }).then(done, done);
+  }
+
   if (typeof customElements !== 'undefined' && typeof HTMLElement !== 'undefined' && !customElements.get('avalon-card')) {
     class AvalonCard extends HTMLElement {
       constructor() {
@@ -681,16 +700,8 @@
       getCardSize() { return 8; }
       set hass(hass) {
         this._hass = hass;
-        var now = Date.now();
-        if (this._busy || now - this._last < REFRESH_MS) return;
-        this._busy = true;
-        this._last = now;
         var self = this;
-        loadInput(hass, this._cfg, new Date()).then(function (input) {
-          self._draw(buildModel(input, self._cfg));
-        }, function () {
-          self._draw(buildModel({ todayIndex: 0, today: null, week: [] }, self._cfg));   // unreadable = "not measured", never a guess
-        }).then(function () { self._busy = false; });
+        refresh(this, hass, function (model) { self._draw(model); }, Date.now());
       }
       _draw(model) {
         this._root.innerHTML = '<style>' + CSS + '</style>' + render(model);
@@ -703,7 +714,7 @@
     }
   }
 
-  var api = { buildModel: buildModel, render: render, CSS: CSS, DEFAULTS: DEFAULTS, statsToInput: statsToInput, loadInput: loadInput, COUNTERS: COUNTERS };
+  var api = { buildModel: buildModel, render: render, CSS: CSS, DEFAULTS: DEFAULTS, statsToInput: statsToInput, loadInput: loadInput, refresh: refresh, COUNTERS: COUNTERS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.AvalonCard = api;
 })(typeof window !== 'undefined' ? window : this);
