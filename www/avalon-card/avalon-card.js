@@ -4,7 +4,7 @@
  *
  * Three separable parts in this one file:
  *   buildModel(input, config)  pure. Counter figures in, everything the card shows out. No DOM, no HA.
- *   render(model)              (added in C2) returns the SVG/HTML string. No sums.
+ *   render(model)              returns the SVG/HTML string. No sums.
  *   <avalon-card>              (added in C3) fetches statistics through the hass object, calls the two above.
  *
  * Design source: PLANS/AVALON_DECISION_SPEC_V1.md 14.20 and 14.21 (frozen), build plan 7.1 (ruled in words).
@@ -235,7 +235,7 @@
       bars.push({ hour: h, cents: cents, mined: src && num(src.mined) !== null ? clamp01(src.mined) : 0 });
     }
     var barsOk = priced > 0 && (an.src === 'ok' ? an.priceOk : an.src === 'dash');
-    var hint = an.state === 'off' ? 'no green bars = it did not mine' : 'green = mining';
+    var hint = an.state === 'off' ? 'no green bars = it did not mine' : 'green bars = mining';
 
     if (!barsOk) {
       return { kind: 'strip', hint: 'green = mining', note: PRICE_NOTE, bars: bars, paid: null, paidText: null, lowest: null, highest: null, lo: null, hi: null, ticks: [] };
@@ -332,7 +332,244 @@
     };
   }
 
-  var api = { buildModel: buildModel, DEFAULTS: DEFAULTS };
+  // ================================================================ render(model)
+  // Returns the card as an HTML string (inline SVG + markup). No sums in here: every figure comes from the model.
+  // Geometry, colours and wording are copied from the frozen drawings (menu3/4/6/8/9/11/14/15.py).
+  // Fonts: the drawings' font names with a system fallback. Nothing is fetched.
+
+  var C = {
+    BG: '#0a1224', TEXT: '#e8eef8', DIMC: '#8a9bb4', MUTED: '#566275', HEAD: '#ffffff',
+    GREEN: '#5ee08e', PRICE_OFF: '#566275', TRACK: 'rgba(255,255,255,0.06)',
+    SOLAR: '#f0a030', BATT: '#30e0e8', REN: '#50dc8c', NOTREN: '#7a8699', HEAT: '#e83e5c', INNER: '#a78bfa'
+  };
+  var CARD_W = 600;
+  var CHART_W = CARD_W - 42;
+  var SANS = "font-family:'IBM Plex Sans','Segoe UI',sans-serif";
+  var SLICE_COLOUR = { solar: C.SOLAR, battery: C.BATT, grid_renewable: C.REN, grid_other: C.NOTREN, grid: C.NOTREN };
+  var KEY_COLOUR = { solar: C.SOLAR, battery: C.BATT, grid_renewable: C.REN, grid_other: C.NOTREN, heat: C.HEAT, hours: C.INNER };
+
+  var CSS = [
+    ':host{display:block}',
+    '*{margin:0;padding:0;box-sizing:border-box}',
+    '.card{width:600px;background:rgba(255,255,255,0.028);border:1px solid rgba(255,255,255,0.075);border-radius:16px;padding:18px 20px;',
+    "box-shadow:0 8px 32px rgba(0,0,0,0.3), inset 0 1px 0 rgba(255,255,255,0.04);font-family:'IBM Plex Sans','Segoe UI',sans-serif;color:#e8eef8}",
+    "svg text{font-family:'IBM Plex Mono',Consolas,monospace}",
+    '.lbl{font-size:11px;color:#5dd0e8;text-transform:uppercase;letter-spacing:.14em;font-weight:600;opacity:.85}',
+    '.hd{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}',
+    '.top{display:flex;align-items:center;justify-content:flex-start;gap:70px;padding:4px 0 2px 6px}',
+    '.left{flex:0 0 250px;min-width:0}',
+    ".lg{display:flex;align-items:center;gap:7px;font-family:'IBM Plex Mono',Consolas,monospace;font-size:12px;color:#8a9bb4;margin-top:6px;white-space:nowrap}",
+    '.lg.first{margin-top:0}',
+    '.lg.gap{margin-top:12px}',
+    '.lg i{width:9px;height:9px;border-radius:2px;flex-shrink:0}',
+    '.lg u{text-decoration:none;color:#fff;font-weight:600;margin-left:auto}',
+    '.lg u.nm{color:#8a9bb4;font-weight:400;font-size:11px}',
+    ".used{font-family:'IBM Plex Mono',Consolas,monospace;font-size:11px;color:#8a9bb4;margin-top:12px}",
+    '.sec{margin-top:16px;padding-top:14px;border-top:1px solid rgba(255,255,255,0.075)}',
+    '.sec .lbl{margin-bottom:8px;display:flex;justify-content:space-between}',
+    ".sec .lbl span{color:#8a9bb4;letter-spacing:.03em;text-transform:none;font-family:'IBM Plex Mono',Consolas,monospace;font-weight:400}",
+    ".note{font-family:'IBM Plex Mono',Consolas,monospace;font-size:11px;color:#8a9bb4;line-height:1.45;margin-top:8px}",
+    '.vis{margin-bottom:12px}',
+    '.strip{display:flex;justify-content:space-between}',
+    '.strip div{text-align:center;width:44px}',
+    ".strip span{display:block;font-family:'IBM Plex Mono',Consolas,monospace;font-size:11px;color:#8a9bb4;margin:0 auto 5px;width:20px;height:20px;line-height:20px;border-radius:5px}",
+    '.strip span.on{background:rgba(93,208,232,0.14);color:#5dd0e8;font-weight:600}',
+    '.strip em{display:block;height:40px;line-height:40px;font-style:normal;color:#566275}',
+    '.one{font-size:15px;color:#e8eef8;line-height:1.4;margin-top:0}'
+  ].join('\n');
+
+  function esc(t) {
+    return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+  function f1(x) { return x.toFixed(1); }
+  function f2(x) { return x.toFixed(2); }
+
+  // One slice of a ring from share a to share b, clockwise from 12 o'clock, butt ends (as v32).
+  function arc(c, r, sw, a, b, col) {
+    if (b - a <= 0) return '';
+    var len = 2 * Math.PI * r;
+    return '<circle cx="' + f1(c) + '" cy="' + f1(c) + '" r="' + f2(r) + '" fill="none" stroke="' + col + '" stroke-opacity="1.00" stroke-width="' + f2(sw) +
+      '" stroke-dasharray="' + f2((b - a) * len) + ' ' + f2(len) + '" stroke-dashoffset="' + f2(-a * len) +
+      '" transform="rotate(-90 ' + f1(c) + ' ' + f1(c) + ')"/>';
+  }
+
+  // The same slice, dashed along its length: "grid share known, split not known" (plan 7.1 ruling 1).
+  function dashedArc(c, r, sw, a, b, col, k) {
+    var len = 2 * Math.PI * r;
+    var span = (b - a) * len;
+    var d = Math.max(3 * k, 1);
+    var segs = [], used = 0;
+    while (used + d <= span + 1e-6) { segs.push(f2(d), f2(d)); used += 2 * d; }
+    if (used < span - 1e-6) segs.push(f2(span - used));
+    if (segs.length % 2 === 1) segs.push('0');
+    segs.push(f2(len), '0');                      // nothing more after the slice
+    return '<circle cx="' + f1(c) + '" cy="' + f1(c) + '" r="' + f2(r) + '" fill="none" stroke="' + col + '" stroke-width="' + f2(sw) +
+      '" stroke-dasharray="' + segs.join(' ') + '" stroke-dashoffset="' + f2(-a * len) + '" transform="rotate(-90 ' + f1(c) + ' ' + f1(c) + ')"/>';
+  }
+
+  // Twin rings. Main ring = where the power came from. Thin line outside = heat. Inside ring = hours mined of 24.
+  function donut(size, ring, centre) {
+    var k = size / 108.0;
+    var c = size / 2.0, ro = 44 * k, sw = 10 * k;
+    var ri = 30.5 * k, swi = 7 * k;
+    var rh = 51.6 * k, swh = Math.max(1.6, 2.6 * k);
+    var o = ['<svg width="' + size + '" height="' + size + '" viewBox="0 0 ' + size + ' ' + size + '" role="img" style="flex-shrink:0;overflow:visible">'];
+    var dashedOutline = ring.kind === 'nm' || ring.kind === 'unavailable';
+    if (dashedOutline) {
+      // not measured: a dashed outline where the ring would be. No colour, no share, no guess.
+      o.push('<circle cx="' + f1(c) + '" cy="' + f1(c) + '" r="' + f2(44 * k) + '" fill="none" stroke="' + C.MUTED + '" stroke-width="' + f2(Math.max(1.2, 1.5 * k)) +
+        '" stroke-dasharray="' + f1(4 * k) + ' ' + f1(4 * k) + '"/>');
+    } else {
+      o.push('<circle cx="' + f1(c) + '" cy="' + f1(c) + '" r="' + f2(ro) + '" fill="none" stroke="' + C.TRACK + '" stroke-width="' + f2(sw) + '"/>');
+      ring.slices.forEach(function (s) {
+        o.push(s.dashed ? dashedArc(c, ro, sw, s.from, s.to, SLICE_COLOUR[s.id], k) : arc(c, ro, sw, s.from, s.to, SLICE_COLOUR[s.id]));
+      });
+      if (ring.slices.length > 1) {
+        ring.slices.forEach(function (s) {
+          var ang = 2 * Math.PI * s.from;
+          var r1 = ro - sw / 2.0 - 0.5, r2 = ro + sw / 2.0 + 0.5;
+          o.push('<line x1="' + f2(c + r1 * Math.sin(ang)) + '" y1="' + f2(c - r1 * Math.cos(ang)) + '" x2="' + f2(c + r2 * Math.sin(ang)) + '" y2="' + f2(c - r2 * Math.cos(ang)) +
+            '" stroke="' + C.BG + '" stroke-width="' + f1(Math.max(1.0, k)) + '"/>');
+        });
+      }
+    }
+    if (ring.heat) o.push(arc(c, rh, swh, 0, ring.heat, C.HEAT));
+    o.push('<circle cx="' + f1(c) + '" cy="' + f1(c) + '" r="' + f2(ri) + '" fill="none" stroke="' + C.TRACK + '" stroke-width="' + f2(swi) + '"/>');
+    o.push(arc(c, ri, swi, 0, ring.hours, C.INNER));
+    if (centre) {
+      var fs = size * 0.125;
+      o.push('<text x="' + f1(c) + '" y="' + f1(c + fs * 0.2) + '" text-anchor="middle" font-size="' + f1(fs) + '" font-weight="700" fill="' + (centre.dim ? C.DIMC : C.HEAD) +
+        '" style="' + SANS + '">' + esc(centre.text) + '</text>');
+      o.push('<text x="' + f1(c) + '" y="' + f1(c + fs * 0.2 + 15) + '" text-anchor="middle" font-size="11" fill="' + C.DIMC + '">' + esc(centre.sub) + '</text>');
+    }
+    o.push('</svg>');
+    return o.join('');
+  }
+
+  function keyHtml(model) {
+    var out = [];
+    model.rows.forEach(function (r, i) {
+      var cls = i === 0 ? 'first' : r.id === 'heat' ? 'gap' : '';
+      var u = r.kind === 'nm' || r.kind === 'dash' ? '<u class="nm">' : '<u>';
+      out.push('<div class="lg ' + cls + '"><i style="background:' + KEY_COLOUR[r.id] + '"></i>' + esc(r.label) + u + esc(r.text) + '</u></div>');
+    });
+    out.push('<p class="used">' + esc(model.kwhText) + '</p>');
+    return out.join('');
+  }
+
+  // Contiguous mined runs as [from, to] hours. A run's first hour is mined at its end, its last hour at its start:
+  // the hourly counter says how much of an hour, not when, and this reads as one run (as drawn).
+  function ranges(bars) {
+    var runs = [], i = 0;
+    while (i < 24) {
+      if (bars[i].mined > 0) {
+        var j = i;
+        while (j + 1 < 24 && bars[j + 1].mined > 0) j++;
+        var from = j > i ? i + 1 - bars[i].mined : i;
+        var to = j + bars[j].mined;
+        runs.push([from, to]);
+        i = j + 1;
+      } else i++;
+    }
+    return runs;
+  }
+
+  function frame(w, h, lo, hi, ticks, padL, padR, padB, top) {
+    var X = function (t) { return padL + t * (w - padL - padR) / 24.0; };
+    var Y = function (c) { return top + (hi - c) / (hi - lo) * (h - padB - top); };
+    var o = ['<svg width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '" role="img">'];
+    ticks.forEach(function (t) {
+      o.push('<line x1="' + padL + '" y1="' + f1(Y(t)) + '" x2="' + (w - padR) + '" y2="' + f1(Y(t)) + '" stroke="rgba(255,255,255,0.075)"/>');
+      o.push('<text x="' + (padL - 6) + '" y="' + f1(Y(t) + 4) + '" text-anchor="end" font-size="11" fill="' + C.DIMC + '">' + t + 'c</text>');
+    });
+    [[0, '12am', 'start'], [6, '6am', 'middle'], [12, '12pm', 'middle'], [18, '6pm', 'middle'], [24, '12am', 'end']].forEach(function (p) {
+      o.push('<text x="' + f1(X(p[0])) + '" y="' + (h - 4) + '" text-anchor="' + p[2] + '" font-size="11" fill="' + C.DIMC + '">' + p[1] + '</text>');
+    });
+    return { o: o, X: X, Y: Y };
+  }
+
+  // One bar per hour, height = price. Grey bar for the hour, green over the part of the hour it mined.
+  function barsChart(chart) {
+    var w = CHART_W, h = 170;
+    var fr = frame(w, h, chart.lo, chart.hi, chart.ticks, 32, 74, 20, 16);
+    var X = fr.X, Y = fr.Y, o = fr.o;
+    var gap = 2.0;
+    var runs = ranges(chart.bars);
+    chart.bars.forEach(function (b, i) {
+      if (b.cents === null) return;
+      var y0 = Math.min(Y(b.cents), Y(0)), y1 = Math.max(Y(b.cents), Y(0));
+      var hh = Math.max(y1 - y0, 2);
+      o.push('<rect x="' + f1(X(i) + gap / 2) + '" y="' + f1(y0) + '" width="' + f1(X(i + 1) - X(i) - gap) + '" height="' + f1(hh) + '" rx="1.5" fill="' + C.PRICE_OFF + '" fill-opacity=".45"/>');
+      var lo = 0, hi = 0;
+      runs.forEach(function (r) {
+        var a = Math.max(r[0], i), z = Math.min(r[1], i + 1);
+        if (z > a) { lo = a; hi = z; }
+      });
+      if (hi > lo) {
+        var xa = X(lo) + gap / 2, xb = X(hi) - gap / 2;
+        o.push('<rect x="' + f1(xa) + '" y="' + f1(y0) + '" width="' + f1(Math.max(xb - xa, 1.5)) + '" height="' + f1(hh) + '" rx="1.5" fill="' + C.GREEN + '"/>');
+      }
+    });
+    if (chart.paid !== null) {
+      var y = Y(chart.paid);
+      o.push('<line x1="' + f1(X(0)) + '" y1="' + f1(y) + '" x2="' + f1(X(24) + 6) + '" y2="' + f1(y) + '" stroke="' + C.HEAD + '" stroke-width="1.5" stroke-dasharray="5 4"/>');
+      o.push('<text x="' + f1(X(24) + 10) + '" y="' + f1(y + 4.5) + '" font-size="13" font-weight="700" fill="' + C.HEAD + '" style="' + SANS + '">' + esc(chart.paidText) + '</text>');
+    }
+    [[chart.highest, -7, false], [chart.lowest, 15, true]].forEach(function (p) {
+      var m = p[0];
+      var x = Math.min(Math.max(X(m.hour + 0.5), X(0) + 34), X(24) - 34);
+      var yy = p[2] ? Y(Math.min(0, m.cents)) + 13 : Y(m.cents) + p[1];
+      o.push('<text x="' + f1(x) + '" y="' + f1(yy) + '" text-anchor="middle" font-size="11" fill="' + C.TEXT + '">' + esc(m.text) + '</text>');
+    });
+    o.push('</svg>');
+    return o.join('');
+  }
+
+  // One 24 hour bar, filled where the miner ran. Needs only the miner's own readings.
+  function stripChart(chart) {
+    var w = CHART_W, h = 30;
+    var X = function (t) { return t * w / 24.0; };
+    var o = ['<svg width="' + w + '" height="' + (h + 20) + '" viewBox="0 0 ' + w + ' ' + (h + 20) + '" role="img">'];
+    o.push('<rect x="0" y="0" width="' + w + '" height="' + h + '" rx="6" fill="rgba(255,255,255,0.06)"/>');
+    ranges(chart.bars).forEach(function (r) {
+      o.push('<rect x="' + f1(X(r[0])) + '" y="0" width="' + f1(X(r[1]) - X(r[0])) + '" height="' + h + '" rx="6" fill="' + C.GREEN + '"/>');
+    });
+    [6, 12, 18].forEach(function (t) {
+      o.push('<line x1="' + f1(X(t)) + '" y1="0" x2="' + f1(X(t)) + '" y2="' + h + '" stroke="#0a1224" stroke-opacity=".55"/>');
+    });
+    [[0, '12am', 'start'], [6, '6am', 'middle'], [12, '12pm', 'middle'], [18, '6pm', 'middle'], [24, '12am', 'end']].forEach(function (p) {
+      o.push('<text x="' + f1(X(p[0])) + '" y="' + (h + 15) + '" text-anchor="' + p[2] + '" font-size="11" fill="' + C.DIMC + '">' + p[1] + '</text>');
+    });
+    o.push('</svg>');
+    var note = chart.note.split('. ');
+    return '<div class="vis">' + o.join('') + '</div>' +
+      '<p class="note" style="margin-top:0"><b style="color:#e8eef8;font-weight:600">' + esc(note[0]) + '.</b> ' + esc(note.slice(1).join('. ')) + '</p>';
+  }
+
+  function weekHtml(model) {
+    var cells = model.week.map(function (d) {
+      var body = d.ring === null ? '<em>·</em>' : donut(40, d.ring, null);
+      return '<div><span' + (d.today ? ' class="on"' : '') + '>' + esc(d.label) + '</span>' + body + '</div>';
+    });
+    return '<div class="strip">' + cells.join('') + '</div>';
+  }
+
+  function sec(title, right, body) {
+    return '<div class="sec"><div class="lbl">' + esc(title) + '<span>' + esc(right) + '</span></div>' + body + '</div>';
+  }
+
+  function render(model) {
+    var chart = model.chart.kind === 'bars' ? barsChart(model.chart) : stripChart(model.chart);
+    return '<div class="card">' +
+      '<div class="hd"><div class="lbl">Mining today</div></div>' +
+      '<div class="top"><div class="left">' + keyHtml(model) + '</div>' + donut(200, model.ring, model.centre) + '</div>' +
+      sec('Price today, and when it mined', model.chart.hint, chart) +
+      sec('This week', '', weekHtml(model)) +
+      sec('Today', '', '<p class="one">' + esc(model.sentence) + '</p><p class="note">' + esc(model.footer) + '</p>') +
+      '</div>';
+  }
+
+  var api = { buildModel: buildModel, render: render, CSS: CSS, DEFAULTS: DEFAULTS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.AvalonCard = api;
 })(typeof window !== 'undefined' ? window : this);

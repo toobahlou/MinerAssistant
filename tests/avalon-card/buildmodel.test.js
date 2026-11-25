@@ -62,7 +62,7 @@ door('bars: Amber $/kWh becomes cents (0.142 $ -> 14.2c) and mined hours sum to 
   assert.strictEqual(m.chart.bars[7].cents, 38);
   const mined = m.chart.bars.reduce((s, b) => s + b.mined, 0);
   assert.ok(Math.abs(mined - 7.3) < 1e-9, 'mined ' + mined);
-  assert.strictEqual(m.chart.hint, 'green = mining');
+  assert.strictEqual(m.chart.hint, 'green bars = mining');
   assert.strictEqual(m.chart.paidText, 'paid 6.4c');
   assert.strictEqual(m.chart.highest.text, 'highest 46c');
   assert.strictEqual(m.chart.lowest.text, 'lowest 11c');

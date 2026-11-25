@@ -1,0 +1,38 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Avalon card harness</title>
+<!--
+  Test page. Not served by HA. Feeds the card made-up figures from fixtures.js. Fetches nothing.
+  ?f=winter,cloudy,sunny   fixtures to draw, side by side (default: all)
+  Open from the repo root over file:// , e.g. file:///.../tests/avalon-card/harness.html?f=winter
+-->
+<style>
+  body{margin:0;padding:20px;background:#0a1224;background-image:
+    radial-gradient(ellipse 80% 60% at 75% -10%, rgba(120,90,220,0.22) 0%, transparent 55%),
+    radial-gradient(ellipse 70% 80% at 20% 30%, rgba(60,130,220,0.14) 0%, transparent 60%),
+    radial-gradient(ellipse 60% 50% at 50% 110%, rgba(90,200,232,0.10) 0%, transparent 50%);
+    font-family:'IBM Plex Sans','Segoe UI',sans-serif;color:#e8eef8}
+  .row{display:flex;gap:26px;align-items:flex-start}
+  .cell{width:600px}
+</style>
+<div id="root" class="row"></div>
+<script src="fixtures.js"></script>
+<script src="../../www/avalon-card/avalon-card.js"></script>
+<script>
+  (function () {
+    var q = new URLSearchParams(location.search);
+    var F = window.AVALON_FIXTURES.fixtures;
+    var names = q.get('f') ? q.get('f').split(',') : Object.keys(F);
+    var style = document.createElement('style');
+    style.textContent = window.AvalonCard.CSS.replace(':host{display:block}', '').replace('*{margin:0', '.cell *{margin:0');
+    document.head.appendChild(style);
+    var root = document.getElementById('root');
+    names.forEach(function (n) {
+      var cell = document.createElement('div');
+      cell.className = 'cell';
+      cell.id = 'fx-' + n;
+      cell.innerHTML = window.AvalonCard.render(window.AvalonCard.buildModel(F[n].input));
+      root.appendChild(cell);
+    });
+  })();
+</script>
