@@ -1,0 +1,214 @@
+# =============================================================================
+# AVALON DISPLAY COUNTERS - HA PACKAGE  (P2, feeds www/avalon-card/avalon-card.js)
+# =============================================================================
+# DISPLAY-ONLY. These sensors only COUNT what the miner drew. Nothing in
+# packages/avalon_solar_mining.yaml reads them and nothing here sends anything
+# to the miner or any device. No actions, no triggers on other things: one
+# 10 second clock tick, read-only template maths.
+#
+# What it reads (all read-only):
+#   sensor.avalon_power_draw               W. The ONLY proof of mining.
+#   sensor.amber_general_price             $/kWh, converted to cents here.
+#   sensor.amber_renewables                %.
+#   binary_sensor.heating_conditions_met   on = the package's heating decision is boost or hold.
+#                                          NOTE: that is NARROWER than "the room wants heat":
+#                                          it also needs the heating window, the price cap and
+#                                          fresh data (see packages/avalon_solar_mining.yaml,
+#                                          binary_sensor heating_conditions_met). Flagged for ruling.
+#   input_select.avalon_miner_site         set by hand: Not set / Bedroom / Garage.
+#
+# How it counts (one tick every 10 s on the wall clock):
+#   energy this tick = miner kW x seconds since the previous tick / 3600, only while power
+#   is above the threshold below. Every counter adds its share of that energy to its own
+#   running total. Gaps longer than max_gap_s add nothing (an HA restart is not counted, and
+#   nothing is ever added twice). Totals are restored by HA on restart.
+#
+# Attribution (spec section 3.3):
+#   Bedroom  = all grid. Grid is split by renewables %. If renewables % cannot be read, that
+#              energy goes ONLY to Grid unsplit. If the price cannot be read, that energy goes
+#              to Cost not known and adds nothing to Cost.
+#   Garage / Not set = Not attributed (and Cost not known: the price is not for a known site).
+#              Garage sources arrive with P6 (placeholders below).
+# =============================================================================
+
+input_select:
+  # DISPLAY-ONLY. Tells the card where the miner is. It does NOT change where HA looks for the miner.
+  avalon_miner_site:
+    name: "Avalon miner is at (display only)"
+    icon: mdi:map-marker
+    options:
+      - "Not set"
+      - "Bedroom"
+      - "Garage"
+    # no initial: key, so the choice survives a restart
+
+template:
+  # DISPLAY-ONLY mirror of the toggle above, for the card and the recorder.
+  - sensor:
+      - name: "Avalon Display Site"
+        unique_id: avalon_display_site
+        icon: mdi:map-marker
+        state: >-
+          {{ {'Bedroom': 'bedroom', 'Garage': 'garage'}.get(states('input_select.avalon_miner_site'), 'unknown') }}
+
+  # The counters.
+  - triggers:
+      - trigger: time_pattern
+        seconds: "/10"
+    variables:
+      # ---- settings -------------------------------------------------------
+      # Mining threshold: above this many watts the miner counts as mining. Taken from the
+      # decision package: "power_w < 100" = not running (packages/avalon_solar_mining.yaml
+      # sensor mining_breakeven) and the power-draw triggers `above: 100` / `below: 100`.
+      power_threshold_w: 100
+      # A gap since the previous tick longer than this adds nothing (restart, long stall).
+      max_gap_s: 25
+      # ---- PLACEHOLDERS for P6 (Powerwall). Not read in P2: Garage stays Not attributed. ----
+      pw_solar_entity: ""
+      pw_battery_entity: ""
+      pw_grid_entity: ""
+      # ---- readings this tick ---------------------------------------------
+      p_raw: "{{ states('sensor.avalon_power_draw') }}"
+      mining: "{{ p_raw | is_number and (p_raw | float(0)) > power_threshold_w }}"
+      p_kw: "{{ (p_raw | float(0)) / 1000 if mining else 0 }}"
+      price_raw: "{{ states('sensor.amber_general_price') }}"
+      price_ok: "{{ price_raw | is_number }}"
+      price_c: "{{ (price_raw | float(0)) * 100 if price_ok else 0 }}"
+      ren_raw: "{{ states('sensor.amber_renewables') }}"
+      ren_ok: "{{ ren_raw | is_number and 0 <= (ren_raw | float(0)) <= 100 }}"
+      ren: "{{ (ren_raw | float(0)) / 100 if ren_ok else 0 }}"
+      heat: "{{ is_state('binary_sensor.heating_conditions_met', 'on') }}"
+      bedroom: "{{ is_state('input_select.avalon_miner_site', 'Bedroom') }}"
+      # ---- rates in kW (or kW x c/kWh = c per hour) ---------------------------
+      r_kwh: "{{ p_kw }}"
+      r_hours: "{{ 1 if mining else 0 }}"
+      r_heat: "{{ p_kw if heat else 0 }}"
+      r_ren: "{{ p_kw * ren if bedroom and ren_ok else 0 }}"
+      r_other: "{{ p_kw * (1 - ren) if bedroom and ren_ok else 0 }}"
+      r_unsplit: "{{ p_kw if bedroom and not ren_ok else 0 }}"
+      r_unattr: "{{ p_kw if not bedroom else 0 }}"
+      r_cost: "{{ p_kw * price_c if bedroom and price_ok else 0 }}"
+      r_cost_unknown: "{{ p_kw if not (bedroom and price_ok) else 0 }}"
+    sensor:
+      - name: "Avalon Display kWh"
+        unique_id: avalon_display_kwh
+        unit_of_measurement: "kWh"
+        device_class: energy
+        state_class: total_increasing
+        state: >-
+          {% set dt = as_timestamp(trigger.now) - (this.attributes.last_ts | default(0) | float(0)) %}
+          {% set dt_h = dt / 3600 if 0 < dt <= max_gap_s else 0 %}
+          {{ ((this.state | float(0)) + dt_h * r_kwh) | round(6) }}
+        attributes:
+          last_ts: "{{ as_timestamp(trigger.now) }}"
+      - name: "Avalon Display Hours"
+        unique_id: avalon_display_hours
+        unit_of_measurement: "h"
+        device_class: duration
+        state_class: total_increasing
+        state: >-
+          {% set dt = as_timestamp(trigger.now) - (this.attributes.last_ts | default(0) | float(0)) %}
+          {% set dt_h = dt / 3600 if 0 < dt <= max_gap_s else 0 %}
+          {{ ((this.state | float(0)) + dt_h * r_hours) | round(6) }}
+        attributes:
+          last_ts: "{{ as_timestamp(trigger.now) }}"
+      - name: "Avalon Display Heat kWh"
+        unique_id: avalon_display_heat_kwh
+        unit_of_measurement: "kWh"
+        device_class: energy
+        state_class: total_increasing
+        state: >-
+          {% set dt = as_timestamp(trigger.now) - (this.attributes.last_ts | default(0) | float(0)) %}
+          {% set dt_h = dt / 3600 if 0 < dt <= max_gap_s else 0 %}
+          {{ ((this.state | float(0)) + dt_h * r_heat) | round(6) }}
+        attributes:
+          last_ts: "{{ as_timestamp(trigger.now) }}"
+      - name: "Avalon Display Solar kWh"
+        unique_id: avalon_display_solar_kwh
+        unit_of_measurement: "kWh"
+        device_class: energy
+        state_class: total_increasing
+        # P6: the Powerwall read fills this in. Until then it stays 0 and the energy is Not attributed.
+        state: >-
+          {% set dt = as_timestamp(trigger.now) - (this.attributes.last_ts | default(0) | float(0)) %}
+          {% set dt_h = dt / 3600 if 0 < dt <= max_gap_s else 0 %}
+          {{ ((this.state | float(0)) + dt_h * 0) | round(6) }}
+        attributes:
+          last_ts: "{{ as_timestamp(trigger.now) }}"
+      - name: "Avalon Display Battery kWh"
+        unique_id: avalon_display_battery_kwh
+        unit_of_measurement: "kWh"
+        device_class: energy
+        state_class: total_increasing
+        # P6: the Powerwall read fills this in. Until then it stays 0 and the energy is Not attributed.
+        state: >-
+          {% set dt = as_timestamp(trigger.now) - (this.attributes.last_ts | default(0) | float(0)) %}
+          {% set dt_h = dt / 3600 if 0 < dt <= max_gap_s else 0 %}
+          {{ ((this.state | float(0)) + dt_h * 0) | round(6) }}
+        attributes:
+          last_ts: "{{ as_timestamp(trigger.now) }}"
+      - name: "Avalon Display Grid Ren kWh"
+        unique_id: avalon_display_grid_ren_kwh
+        unit_of_measurement: "kWh"
+        device_class: energy
+        state_class: total_increasing
+        state: >-
+          {% set dt = as_timestamp(trigger.now) - (this.attributes.last_ts | default(0) | float(0)) %}
+          {% set dt_h = dt / 3600 if 0 < dt <= max_gap_s else 0 %}
+          {{ ((this.state | float(0)) + dt_h * r_ren) | round(6) }}
+        attributes:
+          last_ts: "{{ as_timestamp(trigger.now) }}"
+      - name: "Avalon Display Grid Other kWh"
+        unique_id: avalon_display_grid_other_kwh
+        unit_of_measurement: "kWh"
+        device_class: energy
+        state_class: total_increasing
+        state: >-
+          {% set dt = as_timestamp(trigger.now) - (this.attributes.last_ts | default(0) | float(0)) %}
+          {% set dt_h = dt / 3600 if 0 < dt <= max_gap_s else 0 %}
+          {{ ((this.state | float(0)) + dt_h * r_other) | round(6) }}
+        attributes:
+          last_ts: "{{ as_timestamp(trigger.now) }}"
+      - name: "Avalon Display Grid Unsplit kWh"
+        unique_id: avalon_display_grid_unsplit_kwh
+        unit_of_measurement: "kWh"
+        device_class: energy
+        state_class: total_increasing
+        state: >-
+          {% set dt = as_timestamp(trigger.now) - (this.attributes.last_ts | default(0) | float(0)) %}
+          {% set dt_h = dt / 3600 if 0 < dt <= max_gap_s else 0 %}
+          {{ ((this.state | float(0)) + dt_h * r_unsplit) | round(6) }}
+        attributes:
+          last_ts: "{{ as_timestamp(trigger.now) }}"
+      - name: "Avalon Display Unattributed kWh"
+        unique_id: avalon_display_unattributed_kwh
+        unit_of_measurement: "kWh"
+        device_class: energy
+        state_class: total_increasing
+        state: >-
+          {% set dt = as_timestamp(trigger.now) - (this.attributes.last_ts | default(0) | float(0)) %}
+          {% set dt_h = dt / 3600 if 0 < dt <= max_gap_s else 0 %}
+          {{ ((this.state | float(0)) + dt_h * r_unattr) | round(6) }}
+        attributes:
+          last_ts: "{{ as_timestamp(trigger.now) }}"
+      - name: "Avalon Display Cost Cents"
+        unique_id: avalon_display_cost_cents
+        unit_of_measurement: "c"
+        state_class: total
+        state: >-
+          {% set dt = as_timestamp(trigger.now) - (this.attributes.last_ts | default(0) | float(0)) %}
+          {% set dt_h = dt / 3600 if 0 < dt <= max_gap_s else 0 %}
+          {{ ((this.state | float(0)) + dt_h * r_cost) | round(6) }}
+        attributes:
+          last_ts: "{{ as_timestamp(trigger.now) }}"
+      - name: "Avalon Display Cost Unknown kWh"
+        unique_id: avalon_display_cost_unknown_kwh
+        unit_of_measurement: "kWh"
+        device_class: energy
+        state_class: total_increasing
+        state: >-
+          {% set dt = as_timestamp(trigger.now) - (this.attributes.last_ts | default(0) | float(0)) %}
+          {% set dt_h = dt / 3600 if 0 < dt <= max_gap_s else 0 %}
+          {{ ((this.state | float(0)) + dt_h * r_cost_unknown) | round(6) }}
+        attributes:
+          last_ts: "{{ as_timestamp(trigger.now) }}"

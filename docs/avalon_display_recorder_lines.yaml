@@ -1,0 +1,16 @@
+# Lines to ADD to the `recorder: include: entities:` list in configuration.yaml (P3 wires them; P2 does not edit that file).
+# The box records an include list only, so without these the counters keep no history and no hourly statistics.
+# The card reads hourly statistics for the eleven counters and for sensor.amber_general_price (already in the list on the box).
+      - sensor.avalon_display_kwh
+      - sensor.avalon_display_hours
+      - sensor.avalon_display_heat_kwh
+      - sensor.avalon_display_solar_kwh
+      - sensor.avalon_display_battery_kwh
+      - sensor.avalon_display_grid_ren_kwh
+      - sensor.avalon_display_grid_other_kwh
+      - sensor.avalon_display_grid_unsplit_kwh
+      - sensor.avalon_display_unattributed_kwh
+      - sensor.avalon_display_cost_cents
+      - sensor.avalon_display_cost_unknown_kwh
+      - sensor.avalon_display_site
+      - input_select.avalon_miner_site
