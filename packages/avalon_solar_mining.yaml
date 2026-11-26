@@ -448,16 +448,16 @@
 # =============================================================================
 
 shell_command:
-  avalon_on: /bin/bash -c 'echo -e "ascset|0,softon,1:$(($(date +%s)+10))\n" | nc -w 3 192.168.22.115 4028'
-  avalon_off: /bin/bash -c 'echo -e "ascset|0,softoff,1:$(($(date +%s)+10))\n" | nc -w 3 192.168.22.115 4028'
-  avalon_mining: /bin/bash -c 'echo "ascset|0,workmode,set,1" | nc -w 3 192.168.22.115 4028'
-  avalon_night: /bin/bash -c 'echo "ascset|0,workmode,set,2" | nc -w 3 192.168.22.115 4028'
-  avalon_heating: /bin/bash -c 'echo "ascset|0,workmode,set,0" | nc -w 3 192.168.22.115 4028'
+  avalon_on: /bin/bash -c 'echo -e "ascset|0,softon,1:$(($(date +%s)+10))\n" | nc -w 3 192.168.1.130 4028'
+  avalon_off: /bin/bash -c 'echo -e "ascset|0,softoff,1:$(($(date +%s)+10))\n" | nc -w 3 192.168.1.130 4028'
+  avalon_mining: /bin/bash -c 'echo "ascset|0,workmode,set,1" | nc -w 3 192.168.1.130 4028'
+  avalon_night: /bin/bash -c 'echo "ascset|0,workmode,set,2" | nc -w 3 192.168.1.130 4028'
+  avalon_heating: /bin/bash -c 'echo "ascset|0,workmode,set,0" | nc -w 3 192.168.1.130 4028'
   # v6.11: front LCD control. Value is modularid:state (0:0 off, 0:1 on) — the
   # same colon form softon/softoff use. A bare int ("lcd,0") is rejected with
   # "No value passed to lcd". `ledset` (Nano 3s) is not supported on the Mini.
-  avalon_lcd_off: /bin/bash -c 'echo "ascset|0,lcd,0:0" | nc -w 3 192.168.22.115 4028'
-  avalon_lcd_on: /bin/bash -c 'echo "ascset|0,lcd,0:1" | nc -w 3 192.168.22.115 4028'
+  avalon_lcd_off: /bin/bash -c 'echo "ascset|0,lcd,0:0" | nc -w 3 192.168.1.130 4028'
+  avalon_lcd_on: /bin/bash -c 'echo "ascset|0,lcd,0:1" | nc -w 3 192.168.1.130 4028'
   # v6.5: one fetch attempt against CoinGecko + mempool.space. Writes the
   # breakeven cache file. The avalon_daily_breakeven_pull automation wraps
   # this in an outer retry loop. Default-mode (no --fetch) reads of the

@@ -36,7 +36,7 @@ import socket
 import sys
 from datetime import datetime
 
-MINER_IP = "192.168.22.115"
+MINER_IP = "192.168.1.130"
 MINER_PORT = 4028
 TIMEOUT = 3
 

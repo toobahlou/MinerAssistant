@@ -54,7 +54,7 @@ React dashboard (renders the live chain; never re-derives state)
 | Component | Detail |
 |---|---|
 | **Miner** | Canaan Avalon Mini 3 · CGMiner 4.11.1 · API 3.7 · firmware `Mini3-25022401` |
-| **Miner network** | `192.168.22.115` · CGMiner API TCP `4028` |
+| **Miner network** | `192.168.1.130` · CGMiner API TCP `4028` |
 | **Controller** | Home Assistant Green (HAOS) · `192.168.22.118` |
 | **Solar** | 6.9 kW Enphase (Envoy) — optional, toggleable per site |
 | **Battery** | Tesla Powerwall 3 |
@@ -150,7 +150,7 @@ A single-file React app (in-browser Babel, no build step) served from HA's `www/
 
 **Before first run, set these for your environment:**
 
-- **Miner IP** — `MINER_IP` in `avalon_cgminer.py` *and* the matching `nc … 192.168.22.115 4028` targets in the package's `shell_command` block. They must agree.
+- **Miner IP** — `MINER_IP` in `avalon_cgminer.py` *and* the matching `nc … 192.168.1.130 4028` targets in the package's `shell_command` block. They must agree.
 - **Dashboard token** — the dashboard authenticates to HA with a long-lived access token. **Treat it as a secret.** Generate your own (Profile → Security → Long-lived access tokens) and **do not commit it.** See the `.gitignore` note below.
 - **Entity IDs** — solar/price/temp sensor names (e.g. the Envoy production sensor, Amber price entities) match this deployment; rename to yours.
 
@@ -199,7 +199,7 @@ The Avalon API is sent as line-delimited commands to TCP `4028`. A few things th
 **Reading stats — hold the socket open.** A plain `echo … | nc` closes on EOF before the miner replies. Use:
 
 ```bash
-(echo '{"command":"stats"}'; sleep 3) | nc 192.168.22.115 4028
+(echo '{"command":"stats"}'; sleep 3) | nc 192.168.1.130 4028
 ```
 
 **Setting values** is fire-and-forget and works with a bare `echo … | nc -w 3`.
