@@ -1,0 +1,42 @@
+{
+  "_note": "P13 doors. Written BEFORE the first run (the P2 rule). A door passes only if the stop it predicts lands inside the window given here, measured on the container's own clock. Attribution never comes from log text: it comes from each automation entity's last_triggered plus the stand-in log the replaced shell_command writes.",
+  "_written": "2026-11-26T13:01:11+11:00 draft, re-specified 13:36 +11:00, both before any container was started for this spec.",
+  "_changes": "Two edits made pre-run, no run had happened: (1) door B window 55-80 s -> 59-75 s, because a fire earlier than 59 s would mean the for: 1 min was not honoured and the old lower bound could not see that; (2) doors D/F re-specified from 'draw rises 0->800 then wait' to 'draw steady 800 W, tick-aligned', because a 0->800 rise would fire on the new numeric_state trigger alone and prove nothing about the removed OR gate. Steady draw leaves the /10 time_pattern as the only route that can fire. D and F are one case after the inversion (ruling 5) and are run once as DF.",
+  "container": {
+    "name": "avalon-p13-ha",
+    "volume": "avalon-p13-config",
+    "port": 18124,
+    "image": "ghcr.io/home-assistant/home-assistant:2026.11.3"
+  },
+  "doors": {
+    "C": {
+      "name": "conditions ON, draw 800 W steady -> no stop for 180 s",
+      "quiet_s": 180
+    },
+    "DF": {
+      "name": "all three auto toggles OFF, conditions OFF, draw steady 800 W -> the watchdog fires on the next /10 tick (the removed OR gate)",
+      "lead_s": 50,
+      "early_margin_s": 10,
+      "late_margin_s": 25
+    },
+    "B": {
+      "name": "draw 0 -> 800 W, conditions OFF, rise 3 s past a /10 boundary -> fires 59-75 s after the rise, nothing before 59 s",
+      "min_s": 59,
+      "max_s": 75
+    },
+    "E": {
+      "name": "draw flat 800 W, conditions flip OFF 120 s before a /10 boundary -> the /10 time_pattern still fires, nothing before boundary-10 s",
+      "lead_s": 120,
+      "early_margin_s": 10,
+      "late_margin_s": 25
+    },
+    "A": {
+      "name": "HA restart with draw already 800 W, conditions OFF -> a stop within 90 s of container start, and last_triggered names the route",
+      "within_s": 90
+    },
+    "POL": {
+      "name": "polarity: the pre-P13 watchdog slice (from 34fa4d9) in the same fixture, all toggles OFF, conditions OFF, draw steady 800 W -> NO stop for 120 s",
+      "quiet_s": 120
+    }
+  }
+}

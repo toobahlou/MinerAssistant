@@ -1735,30 +1735,26 @@ automation:
           message: "Master toggle ON — evaluating conditions..."
 
   # === SAFETY NET WATCHDOG ===
-  # Every 10 minutes: if conditions say OFF but miner is still drawing
-  # power (>100W), force a shutdown. Catches edge cases where the
-  # stop automation missed a state change or the 5-min timer got reset.
+  # Every 10 minutes, and the moment the miner reports drawing power: if
+  # conditions say OFF but the miner is still drawing power (>100W),
+  # force a shutdown. Catches edge cases where the stop automation missed
+  # a state change, the 5-min timer got reset, or the miner booted and
+  # started mining on its own after a power cut.
   #
-  # v6: Gated on EITHER toggle being on (was only auto_mining). Keeps
-  # watchdog active in heat-only mode.
+  # v7 (P13): no toggle gate. HA is always in charge (Todd, 26/11): the
+  # brain's single word on on/off is mining_conditions_met, and every
+  # "on" path is gated on it, so conditions OFF means miner OFF.
   - id: avalon_safety_watchdog
     alias: "Avalon: Safety Net Watchdog"
     mode: single
     trigger:
       - platform: time_pattern
         minutes: "/10"
+      - platform: numeric_state
+        entity_id: sensor.avalon_power_draw
+        above: 100
+        for: "00:01:00"
     condition:
-      - condition: or
-        conditions:
-          - condition: state
-            entity_id: input_boolean.avalon_auto_mining
-            state: "on"
-          - condition: state
-            entity_id: input_boolean.avalon_auto_heating
-            state: "on"
-          - condition: state
-            entity_id: input_boolean.avalon_auto_solar
-            state: "on"
       - condition: state
         entity_id: binary_sensor.mining_conditions_met
         state: "off"

@@ -1,0 +1,13 @@
+# TEST ONLY. Throwaway HA config for P13 (Avalon blackout guard). Never part of the package.
+# The package under test is NOT loaded whole: run_tests.py extracts the two automation
+# blocks and the "Avalon Power Draw" template verbatim from the worktree file and writes
+# them to packages/under_test.yaml. Nothing else from the package is loaded, so no
+# shell_command that talks to the miner at 192.168.1.130 exists in this container.
+default_config:
+
+homeassistant:
+  name: avalon-p13-test
+  unit_system: metric
+  time_zone: Australia/Sydney
+  currency: AUD
+  packages: !include_dir_named packages
