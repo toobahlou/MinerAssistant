@@ -62,7 +62,7 @@ template:
       # sensor mining_breakeven) and the power-draw triggers `above: 100` / `below: 100`.
       power_threshold_w: 100
       # A gap since the previous tick longer than this adds nothing (restart, long stall).
-      max_gap_s: 25
+      max_gap_s: 15
       # ---- PLACEHOLDERS for P6 (Powerwall). Not read in P2: Garage stays Not attributed. ----
       pw_solar_entity: ""
       pw_battery_entity: ""
