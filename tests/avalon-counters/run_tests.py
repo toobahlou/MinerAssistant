@@ -141,7 +141,8 @@ def wait_ready(seconds=240):
         try:
             s = state("input_number.test_power_w")
             if s and s["state"] not in ("unavailable", "unknown"):
-                return
+                if all(v is not None for v in read_counters().values()):    # counters show "unknown" until their first tick
+                    return
         except Exception:
             pass
         time.sleep(3)
@@ -315,7 +316,10 @@ def card_ids(results):
 def tests():
     results = []
     card_ids(results)
+    only = os.environ.get("ONLY")
     for t in EXP["tests"]:
+        if only and str(t["id"]) not in only.split(","):
+            continue
         print("\nTEST %d: %s" % (t["id"], t["name"]))
         if t.get("kind") == "restart_mid_run":
             run_restart_test(t, results)
