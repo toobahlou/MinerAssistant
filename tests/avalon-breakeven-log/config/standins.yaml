@@ -1,0 +1,26 @@
+# TEST ONLY. Stand-ins for the box's real inputs, same entity ids as production.
+# shell_command.mining_breakeven_fetch is REPLACED here: the real command runs
+# /config/scripts/mining_breakeven.py --fetch (CoinGecko + mempool.space). This stub
+# appends a line to /config/standins.log and nothing else. No outbound request is ever
+# made from this container.
+input_number:
+  test_btc_aud: {name: test btc aud, min: 0, max: 1000000, step: 1, mode: box}
+
+input_button:
+  update_breakeven_now: {name: update breakeven now}
+
+template:
+  - sensor:
+      - name: "Bitcoin Network"
+        unique_id: standin_bitcoin_network
+        state: "{{ states('input_number.test_btc_aud') }}"
+        # Hard-wired true so the automation's repeat/until is satisfied after the first
+        # 60 s pass. These are the same attribute names the production sensor exposes.
+        attributes:
+          coingecko_ok: true
+          mempool_ok: true
+          network_hashrate_eh: 850.0
+          btc_price_aud: 95000
+
+shell_command:
+  mining_breakeven_fetch: /bin/bash -c 'echo "$(date +%s) mining_breakeven_fetch" >> /config/standins.log'

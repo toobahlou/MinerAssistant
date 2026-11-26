@@ -1,0 +1,14 @@
+# TEST ONLY. Throwaway HA config for the breakeven pull log-line door. Never part of the package.
+# The package under test is NOT loaded whole: run_tests.py extracts the
+# avalon_daily_breakeven_pull automation block verbatim from the worktree file and writes
+# it to packages/under_test.yaml. Nothing else from the package is loaded, so the real
+# shell_command that runs /config/scripts/mining_breakeven.py --fetch (and would call
+# CoinGecko and mempool.space) does not exist in this container.
+default_config:
+
+homeassistant:
+  name: avalon-breakeven-test
+  unit_system: metric
+  time_zone: Australia/Sydney
+  currency: AUD
+  packages: !include_dir_named packages

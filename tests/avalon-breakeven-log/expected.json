@@ -1,0 +1,22 @@
+{
+  "_note": "P14 breakeven closing-log-line door. Written BEFORE the first run (the P2 rule). Two legs, one fixture, same trigger, same 60 s first pass: PRE loads the automation block verbatim from base_sha and must still show the bug; POST loads the worktree block and must be clean. A leg passes only on the evidence named here - the stand-in fetch line after the press, the /api/logbook entry text, and the ERROR lines appended to /config/home-assistant.log between the offsets taken around the leg - never on a guess from HA state.",
+  "_written": "2026-11-26T16:37:27+11:00, before any container was started for this fix.",
+  "_changes": "none - this file is fixed before the run. The repeat loop is satisfied after one pass because the stand-in sensor.bitcoin_network carries coingecko_ok=true and mempool_ok=true, so each leg costs about 60 s, not the production 10 min cap.",
+  "base_sha": "b862707",
+  "container": {
+    "name": "avalon-breakeven-ha",
+    "volume": "avalon-breakeven-config",
+    "port": 18126,
+    "image": "ghcr.io/home-assistant/home-assistant:2026.11.3"
+  },
+  "doors": {
+    "PRE": {
+      "name": "block from b862707: the pull runs, the closing logbook step fails on 'repeat' is undefined, and no finished line is written",
+      "wait_s": 150
+    },
+    "POST": {
+      "name": "worktree block: the pull runs, the finished line is written once with no attempt count, and no undefined error is logged",
+      "wait_s": 150
+    }
+  }
+}
