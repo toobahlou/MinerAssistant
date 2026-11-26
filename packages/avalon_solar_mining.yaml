@@ -2055,7 +2055,7 @@ automation:
         data:
           name: "Avalon Miner"
           message: >-
-            BREAKEVEN PULL — finished after {{ repeat.index }} attempt(s).
+            BREAKEVEN PULL — finished.
             CoinGecko ok: {{ state_attr('sensor.bitcoin_network', 'coingecko_ok') }}.
             mempool ok: {{ state_attr('sensor.bitcoin_network', 'mempool_ok') }}.
             BTC: {{ states('sensor.bitcoin_network') }} AUD.
