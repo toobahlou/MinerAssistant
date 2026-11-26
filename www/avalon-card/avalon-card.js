@@ -581,7 +581,7 @@
 
   var LOAD_DEFAULTS = {
     entity_prefix: 'sensor.avalon_display_',
-    price_entity: 'sensor.amber_general_price'
+    price_entity: 'sensor.amber_haberfield_general_price'
   };
 
   function ms(v) {

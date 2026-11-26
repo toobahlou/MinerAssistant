@@ -27,10 +27,11 @@
        {"set": {"site": "Garage"},
         "per_hour": {"kwh": 0.80, "hours": 1.00, "heat_kwh": 0.80, "unattributed_kwh": 0.80, "cost_unknown_kwh": 0.80}}],
      "after_restart": {"input_select.avalon_miner_site": "Garage", "sensor.avalon_display_site": "garage"}},
-    {"id": 7, "name": "HA restart mid-run: no reset, no double count (downtime is not counted by design)",
+    {"id": 7, "name": "HA restart mid-run: no reset, no double count (a gap longer than max_gap_s adds nothing)",
      "kind": "restart_mid_run", "pre_seconds": 120, "set": {"power_w": 800},
      "per_hour": {"kwh": 0.80, "hours": 1.00, "heat_kwh": 0.80, "grid_ren_kwh": 0.32, "grid_other_kwh": 0.48, "cost_cents": 16.0},
-     "tick_slack_s": 16},
+     "tick_slack_s": 16,
+     "_tick_slack_note": "Invariant: tick_slack_s (16) must exceed max_gap_s (15, packages/avalon_display.yaml). A restart gap of max_gap_s or less is billed in full, and the after-restart band is elapsed +/- tick_slack_s, so slack has to be wider than max_gap_s or a slow restart bills a gap inside the measured window and fails a test the package is passing correctly. Measured in the P2 packet section 4: at max_gap_s 25 / slack 12, six counters went red with billed time 14.9 s over the wall window. The harness reads keys by name, so this key is inert."},
     {"id": 8, "name": "renewables unreadable: grid unsplit grows, renewable and other do not",
      "phases": [{"set": {"power_w": 800, "renew_ok": false},
        "per_hour": {"kwh": 0.80, "hours": 1.00, "heat_kwh": 0.80, "grid_unsplit_kwh": 0.80, "cost_cents": 16.0}}]}

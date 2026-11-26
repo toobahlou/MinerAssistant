@@ -24,7 +24,7 @@ TICK, WIN = EXP["tick_s"], EXP["window_s"]
 COUNTERS = ["kwh", "hours", "heat_kwh", "solar_kwh", "battery_kwh", "grid_ren_kwh", "grid_other_kwh",
             "grid_unsplit_kwh", "unattributed_kwh", "cost_cents", "cost_unknown_kwh"]
 PFX = "sensor.avalon_display_"
-STANDINS = ["sensor.avalon_power_draw", "sensor.amber_general_price", "sensor.amber_renewables", "binary_sensor.heating_conditions_met"]
+STANDINS = ["sensor.avalon_power_draw", "sensor.amber_haberfield_general_price", "sensor.amber_haberfield_renewables", "binary_sensor.heating_conditions_met"]
 
 
 def sh(args, check=True, input=None):

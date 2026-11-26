@@ -15,14 +15,14 @@ template:
         device_class: power
         state_class: measurement
         state: "{{ states('input_number.test_power_w') }}"
-      - name: "Amber General Price"
-        unique_id: standin_amber_general_price
+      - name: "Amber Haberfield General Price"
+        unique_id: standin_amber_haberfield_general_price
         unit_of_measurement: "$/kWh"
         state_class: measurement
         availability: "{{ is_state('input_boolean.test_price_ok', 'on') }}"
         state: "{{ states('input_number.test_price') }}"
-      - name: "Amber Renewables"
-        unique_id: standin_amber_renewables
+      - name: "Amber Haberfield Renewables"
+        unique_id: standin_amber_haberfield_renewables
         unit_of_measurement: "%"
         state_class: measurement
         availability: "{{ is_state('input_boolean.test_renew_ok', 'on') }}"

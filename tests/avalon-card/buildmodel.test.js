@@ -251,12 +251,12 @@ door('call shape: two recorder/statistics_during_period calls, hour period, chan
     assert.deepStrictEqual(calls[0].types, ['change']);
     assert.deepStrictEqual(calls[0].statistic_ids, COUNTERS.map((n) => PFX + n));
     assert.deepStrictEqual(calls[1].types, ['mean']);
-    assert.deepStrictEqual(calls[1].statistic_ids, ['sensor.amber_general_price']);
+    assert.deepStrictEqual(calls[1].statistic_ids, ['sensor.amber_haberfield_general_price']);
     assert.strictEqual(new Date(calls[0].start_time).getTime(), new Date(2026, 10, 23).getTime(), 'starts Monday 00:00');
   });
 });
 door('Amber $0.20/kWh mean for an hour draws a 20c bar; -$0.02 draws -2c', () => {
-  const price = { 'sensor.amber_general_price': [{ start: H(25, 10), mean: 0.2 }, { start: H(25, 11), mean: -0.02 }] };
+  const price = { 'sensor.amber_haberfield_general_price': [{ start: H(25, 10), mean: 0.2 }, { start: H(25, 11), mean: -0.02 }] };
   const counters = {};
   counters[PFX + 'kwh'] = [{ start: H(25, 10), change: 0.8 }];
   counters[PFX + 'hours'] = [{ start: H(25, 10), change: 1 }];
