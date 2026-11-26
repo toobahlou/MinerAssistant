@@ -49,6 +49,20 @@ recorder:
       - binary_sensor.heating_conditions_met
       - input_boolean.avalon_auto_heating
       - input_number.heating_target
+      # --- Avalon display counters (P2 entities, wired by P3) ---
+      - sensor.avalon_display_kwh
+      - sensor.avalon_display_hours
+      - sensor.avalon_display_heat_kwh
+      - sensor.avalon_display_solar_kwh
+      - sensor.avalon_display_battery_kwh
+      - sensor.avalon_display_grid_ren_kwh
+      - sensor.avalon_display_grid_other_kwh
+      - sensor.avalon_display_grid_unsplit_kwh
+      - sensor.avalon_display_unattributed_kwh
+      - sensor.avalon_display_cost_cents
+      - sensor.avalon_display_cost_unknown_kwh
+      - sensor.avalon_display_site
+      - input_select.avalon_miner_site
 
 # === Command Line Sensors ===
 command_line:
