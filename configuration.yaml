@@ -16,6 +16,7 @@ automation: !include automations.yaml
 
 # Recorder — track Avalon-related entities for history
 recorder:
+  purge_keep_days: 30
   include:
     entities:
       # --- Solar & grid inputs ---
@@ -63,6 +64,44 @@ recorder:
       - sensor.avalon_display_cost_unknown_kwh
       - sensor.avalon_display_site
       - input_select.avalon_miner_site
+      # --- P12: Powerwall (16, every enabled entity) ---
+      - sensor.powerwall_192_168_1_123_site_power
+      - sensor.powerwall_192_168_1_123_battery_power
+      - sensor.powerwall_192_168_1_123_solar_power
+      - sensor.powerwall_192_168_1_123_load_power
+      - sensor.powerwall_192_168_1_123_charge
+      - sensor.powerwall_192_168_1_123_site_import
+      - sensor.powerwall_192_168_1_123_site_export
+      - sensor.powerwall_192_168_1_123_battery_import
+      - sensor.powerwall_192_168_1_123_battery_export
+      - sensor.powerwall_192_168_1_123_load_import
+      - sensor.powerwall_192_168_1_123_load_export
+      - sensor.powerwall_192_168_1_123_solar_import
+      - sensor.powerwall_192_168_1_123_solar_export
+      - binary_sensor.powerwall_192_168_1_123_charging
+      - binary_sensor.powerwall_192_168_1_123_grid_status
+      - binary_sensor.powerwall_192_168_1_123_grid_services_active
+      # --- P12: Amber Haberfield, the five not yet kept ---
+      - sensor.amber_haberfield_feed_in_price
+      - sensor.amber_haberfield_feed_in_price_descriptor
+      - sensor.amber_haberfield_feed_in_forecast
+      - sensor.amber_haberfield_general_forecast
+      - binary_sensor.amber_haberfield_demand_window
+      # --- P12: metered plug ---
+      - sensor.smart_wi_fi_plug_power
+      - sensor.smart_wi_fi_plug_energy
+      # --- P12: settings the current logic reads ---
+      - input_number.heating_boost_offset
+      - input_number.heating_off_offset
+      - input_number.heating_window_start
+      - input_number.heating_window_end
+      - input_number.heating_price_ceiling_c
+      - input_number.boost_duration_min
+      - input_boolean.avalon_boost_now
+      - timer.avalon_boost
+      - counter.avalon_restart_failures
+      # --- P12: compact forecast log (packages/avalon_logging.yaml) ---
+      - sensor.avalon_log_forecast
 
 # === Command Line Sensors ===
 command_line:

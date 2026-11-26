@@ -1,0 +1,52 @@
+# =============================================================================
+# AVALON P12 - compact forecast log (logging only)
+# =============================================================================
+# Keeps the Amber Haberfield price curves as two short number lists so the
+# back-test still has them if the recorder drops the raw `forecasts` attribute
+# (HA does not store an attribute set over 16,384 bytes).
+# Nothing reads this sensor. No automation, service call or shell_command.
+#
+# Field names, from the amberelectric integration at HA 2026.11.3
+# (homeassistant/components/amberelectric/sensor.py):
+#   :125-158  extra_state_attributes -> attribute `forecasts`, a list of dicts
+#   :141      duration     (minutes per interval)
+#   :144      per_kwh      ($/kWh; x100 here gives cents; a missing or non-number value logs as null, never 0)
+#   :146      feed-in per_kwh is already sign-flipped, so earning reads positive
+#   :148      start_time   (ISO string)
+# =============================================================================
+template:
+  - triggers:
+      - trigger: state
+        entity_id:
+          - sensor.amber_haberfield_general_forecast
+          - sensor.amber_haberfield_feed_in_forecast
+      - trigger: homeassistant
+        event: start
+    variables:
+      buy: >-
+        {% set f = state_attr('sensor.amber_haberfield_general_forecast', 'forecasts') %}
+        {{ f if f is list else [] }}
+      fit: >-
+        {% set f = state_attr('sensor.amber_haberfield_feed_in_forecast', 'forecasts') %}
+        {{ f if f is list else [] }}
+    sensor:
+      - name: "Avalon Log Forecast"
+        unique_id: avalon_log_forecast
+        state: "{{ buy | length }}"
+        attributes:
+          start: "{{ buy[0].start_time if buy | length > 0 else none }}"
+          step_min: "{{ buy[0].duration if buy | length > 0 else none }}"
+          buy_c: >-
+            {% set ns = namespace(o=[]) %}
+            {% for i in buy %}
+              {% set v = i.per_kwh if i is mapping else none %}
+              {% set ns.o = ns.o + [(v * 100) | round(2) if v is number else none] %}
+            {% endfor %}
+            {{ ns.o }}
+          fit_c: >-
+            {% set ns = namespace(o=[]) %}
+            {% for i in fit %}
+              {% set v = i.per_kwh if i is mapping else none %}
+              {% set ns.o = ns.o + [(v * 100) | round(2) if v is number else none] %}
+            {% endfor %}
+            {{ ns.o }}
