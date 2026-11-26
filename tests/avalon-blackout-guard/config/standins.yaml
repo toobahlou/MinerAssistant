@@ -1,0 +1,29 @@
+# TEST ONLY. Stand-ins for the box's real inputs, same entity ids as production.
+# shell_command.avalon_off is REPLACED here: it appends a line to /config/standins.log
+# and nothing else. No traffic to the real miner, ever, from this container.
+input_number:
+  test_power_w: {name: test power W, min: 0, max: 2000, step: 1, mode: box}
+
+input_boolean:
+  avalon_auto_mining: {name: auto mining}
+  avalon_auto_heating: {name: auto heating}
+  avalon_auto_solar: {name: auto solar}
+  test_conditions_met: {name: mining conditions met stand-in}
+  test_miner_online: {name: miner stats stand-in reporting}
+
+template:
+  - binary_sensor:
+      - name: "Mining Conditions Met"
+        unique_id: standin_mining_conditions_met
+        state: "{{ is_state('input_boolean.test_conditions_met', 'on') }}"
+  - sensor:
+      - name: "Avalon Miner Stats"
+        unique_id: standin_avalon_miner_stats
+        state: "{{ 'mining' if is_state('input_boolean.test_miner_online', 'on') else 'unavailable' }}"
+        attributes:
+          power_w: >-
+            {{ states('input_number.test_power_w') | int(0) if is_state('input_boolean.test_miner_online', 'on') else none }}
+
+shell_command:
+  avalon_off: /bin/bash -c 'echo "$(date +%s) avalon_off" >> /config/standins.log'
+  avalon_on: /bin/bash -c 'echo "$(date +%s) avalon_on" >> /config/standins.log'
