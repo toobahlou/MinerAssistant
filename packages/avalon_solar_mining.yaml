@@ -266,7 +266,7 @@
 # v6.4 CHANGELOG — amber price resilience
 #   Same architectural fault as v6.3 temp issue, different upstream. Amber
 #   API blips (transient, often <2 min) were causing the same cascade:
-#   sensor.amber_general_price → unavailable → mining_state priority 2 trips
+#   sensor.amber_haberfield_general_price → unavailable → mining_state priority 2 trips
 #   → standby_night → 5 min later avalon_stop_mining → miner off. Lived
 #   with this for ages because the miner wasn't in the bedroom; now it is,
 #   and a 90-second Amber blip = a cold room.
@@ -696,7 +696,7 @@ template:
   # TRIGGER-BASED CACHE — amber price (v6.4)
   # =========================================================================
   # Same pattern as bedroom_temp_cached: captures every good reading from
-  # sensor.amber_general_price and holds it as state until the next good
+  # sensor.amber_haberfield_general_price and holds it as state until the next good
   # reading arrives. last_good_ts records when the cache was last refreshed.
   #
   # Note: we cache the RAW general_price (which is in $/kWh, e.g. 0.17 for
@@ -710,7 +710,7 @@ template:
   # =========================================================================
   - trigger:
       - platform: state
-        entity_id: sensor.amber_general_price
+        entity_id: sensor.amber_haberfield_general_price
         not_to:
           - "unavailable"
           - "unknown"
@@ -726,7 +726,7 @@ template:
         attributes:
           last_good_ts: "{{ now().timestamp() }}"
           last_good_iso: "{{ now().isoformat(timespec='seconds') }}"
-          source_entity: "sensor.amber_general_price"
+          source_entity: "sensor.amber_haberfield_general_price"
 
   - binary_sensor:
 
@@ -735,7 +735,7 @@ template:
         unique_id: amber_spike_forecast_12hr
         icon: mdi:alert-octagon
         state: >-
-          {% set forecasts = state_attr('sensor.amber_general_forecast', 'forecasts') %}
+          {% set forecasts = state_attr('sensor.amber_haberfield_general_forecast', 'forecasts') %}
           {% if forecasts is not none and forecasts is iterable %}
             {{ forecasts | selectattr('spike_status', 'in', ['spike', 'potential']) | list | length > 0 }}
           {% else %}
@@ -998,7 +998,7 @@ template:
         device_class: monetary
         state_class: measurement
         state: >-
-          {% set live = states('sensor.amber_general_price') %}
+          {% set live = states('sensor.amber_haberfield_general_price') %}
           {% if live not in ['unavailable','unknown','none',''] %}
             {{ live }}
           {% else %}
@@ -1013,9 +1013,9 @@ template:
           {% endif %}
         attributes:
           is_stale: >-
-            {{ states('sensor.amber_general_price') in ['unavailable','unknown','none',''] }}
+            {{ states('sensor.amber_haberfield_general_price') in ['unavailable','unknown','none',''] }}
           source: >-
-            {% if states('sensor.amber_general_price') not in ['unavailable','unknown','none',''] %}
+            {% if states('sensor.amber_haberfield_general_price') not in ['unavailable','unknown','none',''] %}
               live
             {% else %}
               {% set cached = states('sensor.amber_price_cached') %}
@@ -1154,7 +1154,7 @@ template:
                (with cache fallback). temp_safety collapses to temp. #}
             {% set temp_safety = temp %}
 
-            {% set spike_now = is_state('binary_sensor.amber_price_spike', 'on') %}
+            {% set spike_now = is_state('binary_sensor.amber_haberfield_price_spike', 'on') %}
             {% set spike_forecast = is_state('binary_sensor.amber_spike_forecast_12hr', 'on') %}
             {% set heat_sub = state_attr('binary_sensor.heating_conditions_met', 'heating_mode') | default('off') %}
 
@@ -1343,7 +1343,7 @@ template:
             100
           {% elif ms in ['grid_mining', 'night_grid_mining', 'negative_mining',
                          'heating_boost', 'heating_hold'] %}
-            {{ states('sensor.amber_renewables') | float(0) | round(0) }}
+            {{ states('sensor.amber_haberfield_renewables') | float(0) | round(0) }}
           {% else %}
             {{ this.state | default(0) }}
           {% endif %}
@@ -1529,7 +1529,7 @@ automation:
             Mining started ({{ states('sensor.mining_target_mode') }} mode).
             State={{ states('sensor.mining_state') }},
             Solar={{ states('sensor.solar_power_3min_average') }}kW,
-            Price=${{ states('sensor.amber_general_price') }}/kWh,
+            Price=${{ states('sensor.amber_haberfield_general_price') }}/kWh,
             Breakeven={{ states('sensor.mining_breakeven') }}c/kWh,
             Night BE={{ states('sensor.mining_breakeven_night') }}c/kWh
 
@@ -1552,7 +1552,7 @@ automation:
           message: >-
             Mining stopped.
             Solar={{ states('sensor.solar_power_3min_average') }}kW,
-            Price=${{ states('sensor.amber_general_price') }}/kWh
+            Price=${{ states('sensor.amber_haberfield_general_price') }}/kWh
 
   # === MODE SWITCH (mining ↔ night while running) ===
   # When target mode changes and miner is already on, switch mode.
@@ -1590,7 +1590,7 @@ automation:
           message: >-
             Mode switched to {{ states('sensor.mining_target_mode') }}.
             State={{ states('sensor.mining_state') }},
-            Price=${{ states('sensor.amber_general_price') }}/kWh
+            Price=${{ states('sensor.amber_haberfield_general_price') }}/kWh
 
   # === DISPLAY (LCD) CONTROL ===
   # Two automations work together:
@@ -1683,7 +1683,7 @@ automation:
           message: >-
             Manual boost — immediate power-on (bypassed 5-min confirm).
             State={{ states('sensor.mining_state') }},
-            Price=${{ states('sensor.amber_general_price') }}/kWh
+            Price=${{ states('sensor.amber_haberfield_general_price') }}/kWh
 
   # === EMERGENCY SHUTDOWN ===
   - id: avalon_emergency_shutdown
@@ -1691,10 +1691,10 @@ automation:
     mode: single
     trigger:
       - platform: numeric_state
-        entity_id: sensor.amber_general_price
+        entity_id: sensor.amber_haberfield_general_price
         above: 0.30
       - platform: state
-        entity_id: binary_sensor.amber_price_spike
+        entity_id: binary_sensor.amber_haberfield_price_spike
         to: "on"
     action:
       - service: shell_command.avalon_off
@@ -1702,8 +1702,8 @@ automation:
         data:
           name: "Avalon Miner"
           message: >-
-            EMERGENCY SHUTDOWN — Price=${{ states('sensor.amber_general_price') }}/kWh,
-            Spike={{ states('binary_sensor.amber_price_spike') }}
+            EMERGENCY SHUTDOWN — Price=${{ states('sensor.amber_haberfield_general_price') }}/kWh,
+            Spike={{ states('binary_sensor.amber_haberfield_price_spike') }}
 
   # === MASTER TOGGLE OFF ===
   - id: avalon_master_off
@@ -1773,7 +1773,7 @@ automation:
           message: >-
             WATCHDOG SHUTDOWN — Conditions OFF but miner drawing
             {{ states('sensor.avalon_power_draw') }}W.
-            Price=${{ states('sensor.amber_general_price') }}/kWh,
+            Price=${{ states('sensor.amber_haberfield_general_price') }}/kWh,
             Solar={{ states('sensor.solar_power_3min_average') }}kW,
             BE={{ states('sensor.mining_breakeven') }}c/kWh,
             Night BE={{ states('sensor.mining_breakeven_night') }}c/kWh
@@ -1831,7 +1831,7 @@ automation:
           name: "Avalon Miner"
           message: >-
             LOSS PREVENTION — Mining at a loss! Power={{ states('sensor.avalon_power_draw') }}W,
-            Price={{ (states('sensor.amber_general_price') | float(0) * 100) | round(1) }}c/kWh,
+            Price={{ (states('sensor.amber_haberfield_general_price') | float(0) * 100) | round(1) }}c/kWh,
             Night BE={{ states('sensor.mining_breakeven_night') }}c/kWh,
             Solar={{ states('sensor.solar_power_3min_average') }}kW,
             Conditions={{ states('binary_sensor.mining_conditions_met') }}
@@ -1857,7 +1857,7 @@ automation:
           name: "Avalon Miner"
           message: >-
             STARTUP CHECK — Conditions OFF, sent stop command.
-            Price=${{ states('sensor.amber_general_price') }}/kWh,
+            Price=${{ states('sensor.amber_haberfield_general_price') }}/kWh,
             Solar={{ states('sensor.solar_power_3min_average') }}kW
 
   # =========================================================================
@@ -2000,7 +2000,7 @@ automation:
             API reachable: {{ state_attr('sensor.avalon_miner_stats', 'api_reachable') }}.
             Power: {{ states('sensor.avalon_power_draw') }}W.
             State: {{ states('sensor.mining_state') }}.
-            Price: {{ (states('sensor.amber_general_price') | float(0) * 100) | round(1) }}c/kWh.
+            Price: {{ (states('sensor.amber_haberfield_general_price') | float(0) * 100) | round(1) }}c/kWh.
             Solar: {{ states('sensor.solar_power_3min_average') }}kW.
       - service: logbook.log
         data:
