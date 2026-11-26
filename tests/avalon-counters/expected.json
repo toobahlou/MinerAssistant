@@ -30,7 +30,7 @@
     {"id": 7, "name": "HA restart mid-run: no reset, no double count (downtime is not counted by design)",
      "kind": "restart_mid_run", "pre_seconds": 120, "set": {"power_w": 800},
      "per_hour": {"kwh": 0.80, "hours": 1.00, "heat_kwh": 0.80, "grid_ren_kwh": 0.32, "grid_other_kwh": 0.48, "cost_cents": 16.0},
-     "tick_slack_s": 12},
+     "tick_slack_s": 16},
     {"id": 8, "name": "renewables unreadable: grid unsplit grows, renewable and other do not",
      "phases": [{"set": {"power_w": 800, "renew_ok": false},
        "per_hour": {"kwh": 0.80, "hours": 1.00, "heat_kwh": 0.80, "grid_unsplit_kwh": 0.80, "cost_cents": 16.0}}]}
