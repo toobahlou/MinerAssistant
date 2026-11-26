@@ -3,24 +3,27 @@
 # /config/scripts/mining_breakeven.py --fetch (CoinGecko + mempool.space). This stub
 # appends a line to /config/standins.log and nothing else. No outbound request is ever
 # made from this container.
-input_number:
-  test_btc_aud: {name: test btc aud, min: 0, max: 1000000, step: 1, mode: box}
-
 input_button:
   update_breakeven_now: {name: update breakeven now}
 
-template:
+# sensor.bitcoin_network is a command_line sensor reading a fixture JSON file: the same
+# integration and shape as production, where the box's sensor mirrors its cache file.
+# json_attributes keeps coingecko_ok / mempool_ok as real booleans, which the
+# automation's repeat/until tests with is_state_attr(..., true). A template sensor
+# cannot: HA renders every template attribute to a string ("True"), so the until never
+# satisfies and the loop runs all 10 passes.
+command_line:
   - sensor:
-      - name: "Bitcoin Network"
-        unique_id: standin_bitcoin_network
-        state: "{{ states('input_number.test_btc_aud') }}"
-        # Hard-wired true so the automation's repeat/until is satisfied after the first
-        # 60 s pass. These are the same attribute names the production sensor exposes.
-        attributes:
-          coingecko_ok: true
-          mempool_ok: true
-          network_hashrate_eh: 850.0
-          btc_price_aud: 95000
+      name: "Bitcoin Network"
+      unique_id: standin_bitcoin_network
+      command: "cat /config/bitcoin_network.json"
+      value_template: "{{ value_json.btc_price_aud }}"
+      json_attributes:
+        - coingecko_ok
+        - mempool_ok
+        - network_hashrate_eh
+        - btc_price_aud
+      scan_interval: 3600
 
 shell_command:
   mining_breakeven_fetch: /bin/bash -c 'echo "$(date +%s) mining_breakeven_fetch" >> /config/standins.log'

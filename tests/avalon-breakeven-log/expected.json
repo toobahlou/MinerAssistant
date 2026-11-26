@@ -1,7 +1,7 @@
 {
   "_note": "P14 breakeven closing-log-line door. Written BEFORE the first run (the P2 rule). Two legs, one fixture, same trigger, same 60 s first pass: PRE loads the automation block verbatim from base_sha and must still show the bug; POST loads the worktree block and must be clean. A leg passes only on the evidence named here - the stand-in fetch line after the press, the /api/logbook entry text, and the ERROR lines appended to /config/home-assistant.log between the offsets taken around the leg - never on a guess from HA state.",
   "_written": "2026-11-26T16:37:27+11:00, before any container was started for this fix.",
-  "_changes": "none - this file is fixed before the run. The repeat loop is satisfied after one pass because the stand-in sensor.bitcoin_network carries coingecko_ok=true and mempool_ok=true, so each leg costs about 60 s, not the production 10 min cap.",
+  "_changes": "none to the verdicts before the first run. FIXTURE ONLY, after run 1 failed on my stand-in and not on the product: run 1 at 16:40-16:46 had every leg time out with 3 fetch stub lines 60 s apart, because the stand-in sensor was a TEMPLATE sensor and HA renders every template attribute to a string, so is_state_attr('sensor.bitcoin_network','coingecko_ok', true) was False and the until: never satisfied (template probe: the value is a str 'True', not a boolean). The stand-in is now a command_line sensor with json_attributes - the integration production uses - and the verdicts, the wait_s and the two legs are unchanged.",
   "base_sha": "b862707",
   "container": {
     "name": "avalon-breakeven-ha",

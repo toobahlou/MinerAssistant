@@ -14,9 +14,12 @@ Nothing else from the package is loaded into the container:
     appends "<epoch> mining_breakeven_fetch" to /config/standins.log. The real command
     runs /config/scripts/mining_breakeven.py, which does not exist here anyway, and no
     request to CoinGecko or mempool.space is ever made from this container.
-  - `sensor.bitcoin_network` is a template sensor with coingecko_ok / mempool_ok
-    hard-wired true, so the repeat loop's `until:` is satisfied after the first 60 s
-    pass. A test of the closing log line needs exactly one pass, not ten.
+  - `sensor.bitcoin_network` is a command_line sensor reading a fixture JSON file, the
+    same integration production uses (the box's sensor mirrors its cache file), with
+    coingecko_ok / mempool_ok as real booleans through json_attributes. That is what the
+    repeat loop's `until:` needs: `is_state_attr(..., true)` is false for the string
+    "True" that a template sensor would produce, and the loop would then run all 10
+    passes instead of the one 60 s pass this door wants.
   - `input_button.update_breakeven_now` exists, so both legs fire the automation on its
     real production trigger (the dashboard button), not via automation.trigger.
 
@@ -113,6 +116,7 @@ def build_config(slice_txt):
     os.makedirs(os.path.join(d, "packages"))
     shutil.copy(os.path.join(HERE, "config", "configuration.yaml"), os.path.join(d, "configuration.yaml"))
     shutil.copy(os.path.join(HERE, "config", "standins.yaml"), os.path.join(d, "packages", "standins.yaml"))
+    shutil.copy(os.path.join(HERE, "config", "bitcoin_network.json"), os.path.join(d, "bitcoin_network.json"))
     open(os.path.join(d, "packages", "under_test.yaml"), "w", encoding="utf-8", newline="\n").write(slice_txt)
     return d
 
