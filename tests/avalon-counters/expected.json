@@ -21,7 +21,7 @@
     {"id": 5, "name": "heat wanted off: heat unchanged",
      "phases": [{"set": {"power_w": 800, "heat": false},
        "per_hour": {"kwh": 0.80, "hours": 1.00, "grid_ren_kwh": 0.32, "grid_other_kwh": 0.48, "cost_unknown_kwh": 0.80}}]},
-    {"id": 6, "name": "held site bedroom -> garage mid-run (forced), then the held site survives a restart",
+    {"id": 6, "name": "held site bedroom -> garage mid-run (forced), then the held site survives a restart; this config has no sources, so the garage phase is not attributed and nothing is costed",
      "phases": [
        {"set": {"power_w": 800, "site": "bedroom"},
         "per_hour": {"kwh": 0.80, "hours": 1.00, "heat_kwh": 0.80, "grid_ren_kwh": 0.32, "grid_other_kwh": 0.48, "cost_unknown_kwh": 0.80}},
@@ -49,6 +49,7 @@
     "steps": [
       {"id": "S0", "do": "first boot, no stand-in answering", "expect_site": "unknown", "per_hour": {"kwh": 0.80, "hours": 1.00, "heat_kwh": 0.80, "unattributed_kwh": 0.80, "cost_unknown_kwh": 0.80}},
       {"id": "S1", "do": "stand-in on 192.168.1.130 starts", "hold_check": {"before": "unknown", "after": "garage"},
+       "_note": "the switch to garage is NOT attributed here: this config has no Powerwall/Envoy entities, so pw_ok is false and the tick takes the not-attributed path. This leg proves the 5-minute hold, not the garage cost. The costed garage tick is source_door.py W5b (16.0 c per hour).",
        "per_hour": {"kwh": 0.80, "hours": 1.00, "heat_kwh": 0.80, "unattributed_kwh": 0.80, "cost_unknown_kwh": 0.80}},
       {"id": "S2", "do": "192.168.1.130 goes silent for 60 s, then answers again", "expect_site_throughout": "garage"},
       {"id": "S3", "do": "192.168.1.130 stops, stand-in on 192.168.22.115 starts", "hold_check": {"before": "garage", "after": "bedroom"},
@@ -60,7 +61,7 @@
     ]
   },
 
-  "_p16_note": "P16 re-pin (27/11): the garage is now a MEASURED site, so a garage tick is attributed from the Powerwall + Envoy sources and only its grid slice is costed (spec 5). These window tests run WITHOUT the source stand-ins on purpose (deterministic): pw_ok is false, pw_stale is true, so every garage case is the not-attributed path - unattributed_kwh grows and those kWh go to Cost not known, never to Cost. Re-pinned: case 2 (was cost_cents -4.0), case 6 phase 2 (was 16.0), case 9 (was 16.0), site-door S1 (was 16.0). The negative-price path is no longer reachable from this config because nothing here is costed; it is proved instead in source_door.py leg W5 (grid-only, price -$0.05, attributed garage tick, -4.0 c per hour). The attributed garage arithmetic is proved by source_sums.py (no HA, 13 cases) and by source_door.py on the throwaway HA.",
+  "_p16_note": "P16 re-pin (27/11): the garage is now a MEASURED site, so a garage tick is attributed from the Powerwall + Envoy sources and only its grid slice is costed (spec 5). These window tests run WITHOUT the source stand-ins on purpose (deterministic): pw_ok is false, pw_stale is true, so every garage case is the not-attributed path - unattributed_kwh grows and those kWh go to Cost not known, never to Cost. Re-pinned: case 2 (was cost_cents -4.0), case 6 phase 2 (was 16.0), case 9 (was 16.0), site-door S1 (was 16.0). The negative-price path is no longer reachable from this config because nothing here is costed; it is proved instead in source_door.py leg W5 (grid-only, price -$0.05, attributed garage tick, -4.0 c per hour) and the plain $0.20 case in W5b (16.0 c per hour), with W4 pinning that only the grid slice is ever costed. The attributed garage arithmetic is proved by source_sums.py (no HA, 13 cases) and by source_door.py on the throwaway HA.",
   "_source_check_note": "P16 garage sources, NO HA. Read by tests/avalon-counters/source_sums.py, which renders the shipped package's own variable block and counter states. per_hour = the counter's growth per hour at these readings (kW x h), i.e. the miner's 0.8 kW split by the source shares. Written by hand from the spec before the first run: pool = S+ + B+ + G+ after the 0.1 kW deadband on B and G; an export (G minus) has no grid share and a charge (B minus) has no battery share; the grid slice splits by renewables; solar and battery are 0 c. shares are the source shares the tick must publish. state/envoy_check/guard are sensor.avalon_display_source_state's state and two attributes. Every case must also satisfy the sum check: solar + battery + grid-ren + grid-other + grid-unsplit + not-attributed == kwh, to 6 places.",
   "source_check": {
     "tick_s": 10,
@@ -149,6 +150,7 @@
 
   "source_door": {
     "_note": "Written BEFORE the first run of source_door.py. Real clock, throwaway HA, the SHIPPED package with the command_line site probe cut out (the held site is forced to garage, as run_tests.py does) and stand-ins for the four Powerwall sensors and the Envoy: template sensors on a 10 s time_pattern reading input_text helpers, so an UNCHANGED value still re-reports. window_s 60. Per_hour is the counter's growth per hour at that profile (the same arithmetic as source_check, shares of the 0.8 kW miner). attrs are sensor.avalon_display_source_state's attributes; \"empty\" means the attribute must be an empty string (not run / not attributed).",
+    "_cost_note": "COST PINS (Elon 13:39 requirements point). One rule: a tick is costed at (grid slice kWh) x price, solar and battery at 0 c. W4 is the discriminating pin: grid 0.018017 + 0.027025 = 0.045042 kWh x 20 c = 0.900838 c, while solar 0.754958 kWh and battery 0.0 kWh add nothing - if solar were costed the same hour would read 16.0 c. W5 is grid only at -$0.05: 0.80 kWh x -5 c = -4.0 c. W5b is the plain garage case (Elon's add): grid only, 0.80 kWh, $0.20, attributed, 0.80 x 20 = 16.0 c per hour - the number Todd's card reads every day, and what window case 9 used to prove before the sources existed. All three are per-hour numbers written here BEFORE the first run.",
     "window_s": 60,
     "renewables": 40,
     "price": 0.20,
@@ -188,13 +190,18 @@
        "per_hour": {"kwh": 0.80, "hours": 1.00, "heat_kwh": 0.80, "grid_ren_kwh": 0.32, "grid_other_kwh": 0.48, "unattributed_kwh": 0.0, "cost_cents": -4.0, "cost_unknown_kwh": 0.0},
        "attrs": {"share_grid": 1.0}},
 
+      {"id": "W5b", "name": "grid only, $0.20/kWh, attributed: the plain garage cost case - 0.80 kWh x 20 c = 16.0 c per hour",
+       "profile": "grid_only", "price": 0.20, "state": "ok", "envoy_check": "ran", "guard": "passed",
+       "per_hour": {"kwh": 0.80, "hours": 1.00, "heat_kwh": 0.80, "grid_ren_kwh": 0.32, "grid_other_kwh": 0.48, "unattributed_kwh": 0.0, "cost_cents": 16.0, "cost_unknown_kwh": 0.0},
+       "attrs": {"share_grid": 1.0}},
+
       {"id": "W6", "name": "miner 800 W above load 500 W + 150 W: guard trips, not attributed", "profile": "guard",
        "state": "ok", "envoy_check": "ran", "guard": "miner_above_load",
        "per_hour": {"kwh": 0.80, "hours": 1.00, "heat_kwh": 0.80, "solar_kwh": 0.0, "unattributed_kwh": 0.80, "cost_cents": 0.0, "cost_unknown_kwh": 0.80},
        "attrs": {"share_solar": "empty", "pool_kw": "empty"}},
 
-      {"id": "W7", "name": "a Powerwall reading is not a number: stale, not attributed", "profile": "pw_bad",
-       "state": "powerwall_stale", "envoy_check": "not_run_stale", "guard": "passed",
+      {"id": "W7", "name": "a Powerwall reading is not a number: stale, not attributed (the Envoy is fine, so the check still runs)", "profile": "pw_bad",
+       "state": "powerwall_stale", "envoy_check": "ran", "guard": "passed",
        "per_hour": {"kwh": 0.80, "hours": 1.00, "heat_kwh": 0.80, "solar_kwh": 0.0, "unattributed_kwh": 0.80, "cost_cents": 0.0, "cost_unknown_kwh": 0.80},
        "attrs": {"powerwall_age_s": 9999, "balance_w": "empty", "share_solar": "empty"}}
     ]

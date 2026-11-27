@@ -1,6 +1,6 @@
 """Source door for packages/avalon_display.yaml: the five measured sources, the Envoy check, stale.
 
-    python -I tests/avalon-counters/source_door.py      up, run every leg on the real clock (about 17 min), then remove everything
+    python -I tests/avalon-counters/source_door.py      up, run every leg on the real clock (about 19 min), then remove everything
 
 Runs the SHIPPED package (the command_line site probe is cut out exactly as run_tests.py cuts it,
 and the held site is forced to garage) against stand-ins for the four Powerwall sensors and the
@@ -14,8 +14,9 @@ What only a running HA can prove, and this proves it:
     cannot be passed by a mean off one tick, and the check only runs past cover_min (0.8);
   * a mean from BOTH meters is what the check judges: 737 W apart at coverage is `disagree` and
     blocks attribution, then clears as the lagging mean catches up;
-  * the counters move by the shares in the shipped variable block: solar/battery at 0 c, the grid
-    slice costed, the negative price path, the miner-above-load guard, and a non-number source;
+  * the counters move by the shares in the shipped variable block: solar/battery at 0 c, only the
+    grid slice costed (W4), the plain grid-only cost at 16.0 c per hour (W5b), the negative price
+    path at -4.0 c per hour (W5), the miner-above-load guard, and a non-number source;
   * the tick's sum check holds on live counters.
 
 Standard library only. Containers: avalon-p16-src (+ its volume). Removed at the end, always.
@@ -293,6 +294,12 @@ def run():
         window("W5 negative price", leg["W5"]["per_hour"])
         expect_attrs("W5", leg["W5"]["attrs"])
     rt.api("POST", "services/input_number/set_value", {"entity_id": "input_number.test_price", "value": SD["price"]})
+
+    # W5b: the same grid-only profile at the normal price - the plain garage cost case (16.0 c per hour).
+    # No profile change, so the ten-minute means are untouched; only the cost line moves.
+    if wait_state("ok", timeout=120):
+        window("W5b plain grid cost", leg["W5b"]["per_hour"])
+        expect_attrs("W5b", leg["W5b"]["attrs"])
 
     # W6: the miner is above the load it is metered with
     set_profile("guard")
