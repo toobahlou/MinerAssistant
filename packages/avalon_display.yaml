@@ -75,8 +75,10 @@
 # =============================================================================
 
 command_line:
-  # DISPLAY-ONLY, READ-ONLY. The miner's addresses live here and nowhere else in this package:
-  # G = garage (office LAN), B = bedroom (home LAN). The only word ever sent is `version`.
+  # DISPLAY-ONLY LIVENESS PROBE, not the site answer. The site comes from sensor.avalon_site
+  # (the box's own address, read locally); this probe only says which miner is reachable, which is
+  # the card's cross-check ("box says garage, miner is not answering"). The two host literals stay
+  # here because a command_line `command` cannot be templated. The only word ever sent is `version`.
   # Each unanswered address costs 2 s, so a run is 4 s at worst, inside the 10 s poll.
   - sensor:
       name: "Avalon Display Site Raw"
@@ -121,16 +123,17 @@ sensor:
       minutes: 10
 
 template:
-  # The HELD site. Same id as before, so the card and recorder keep working. Each 10 s tick: if
-  # the probe agrees with the held site nothing is pending. If it differs, the new value starts a
-  # clock, and only a value that has stood for hold_s is taken. A different value restarts the clock.
-  # HA restores state and attributes on restart, so the held site survives one.
+  # The HELD site. Same id as before, so the card and recorder keep working. Input is
+  # sensor.avalon_site, the one address table — the 10 s probe below is liveness only. Each 10 s
+  # tick: if the input agrees with the held site nothing is pending. If it differs, the new value
+  # starts a clock, and only a value that has stood for hold_s is taken. HA restores state and
+  # attributes on restart, so the held site survives one.
   - triggers:
       - trigger: time_pattern
         seconds: "/10"
     variables:
       hold_s: 300
-      raw_in: "{{ states('sensor.avalon_display_site_raw') }}"
+      raw_in: "{{ states('sensor.avalon_site') }}"
       raw_site: "{{ raw_in if raw_in in ['garage', 'bedroom'] else 'unknown' }}"
       now_ts: "{{ as_timestamp(trigger.now) }}"
     sensor:

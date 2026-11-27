@@ -117,6 +117,10 @@ def make_env(states_map, attrs_map, clock):
     env = Environment(keep_trailing_newline=True)
     env.filters["combine"] = lambda d, other: dict(d, **other)
     env.filters["from_json"] = json.loads
+    # HA filters the chain reads through the site profile (27/11).
+    env.filters["bool"] = lambda v, default=False: (
+        v if isinstance(v, bool) else
+        (str(v).strip().lower() in ("1", "true", "yes", "on", "enable") if isinstance(v, str) else bool(v)))
 
     class This:
         state = "standby_night"
@@ -175,6 +179,18 @@ def scenario(
         "sun.sun": "above_horizon" if elevation > 0 else "below_horizon",
     }
     attrs_map = {
+        # 27/11: the chain reads the site profile. This door pins the CHAIN, so the
+        # profile here is main's own wiring (garage host/tariff, temperature read,
+        # heating allowed) and every C-scenario keeps its pre-edit meaning. The site
+        # table itself is door tests/avalon-site-profile/site_profile_door.py.
+        "sensor.avalon_site_profile": {
+            "miner_host": "192.168.1.130",
+            "stop_targets": "192.168.1.130",
+            "price_entity": "sensor.amber_haberfield_general_price",
+            "spike_entity": "binary_sensor.amber_haberfield_price_spike",
+            "read_temperature": True,
+            "allow_heating": True,
+        },
         "sensor.amber_price_effective": {"is_stale": stale},
         "binary_sensor.heating_conditions_met": {"heating_mode": heat_sub},
         "sensor.avalon_miner_stats": {
