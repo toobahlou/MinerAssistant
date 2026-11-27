@@ -272,8 +272,8 @@
 #   and a 90-second Amber blip = a cold room.
 #
 #   Same fix pattern as v6.3:
-#     sensor.amber_price_cached     — trigger-based; last good general_price
-#                                      with last_good_ts. Survives HA restart.
+#     sensor.amber_price_cached     — last good general_price from the site's price
+#                                      entity, with last_good_ts. Survives HA restart.
 #     sensor.amber_price_effective  — live or cached (up to 15 min). Exposes
 #                                      is_stale, source, cache_age_s.
 #
@@ -789,11 +789,15 @@ template:
           source_entity: "sensor.shellyhtg3_80b54e335638_temperature"
 
   # =========================================================================
-  # TRIGGER-BASED CACHE — amber price (v6.4)
+  # SITE CACHE — amber price (v6.5)
   # =========================================================================
-  # Same pattern as bedroom_temp_cached: captures every good reading from
-  # sensor.amber_haberfield_general_price and holds it as state until the next good
-  # reading arrives. last_good_ts records when the cache was last refreshed.
+  # The price entity is the one the site table names (sensor.avalon_site_profile:
+  # garage -> haberfield, bedroom -> Five Dock). The cache holds the last good
+  # reading as state and records when that reading arrived in last_good_ts — from
+  # the source's own last_updated, not the render clock, so a meter that stops
+  # reporting ages out at the 15-min gate instead of reading fresh every minute.
+  # A price from another site is never held: if the site moves to an entity with
+  # no live value, the cache reads unknown rather than the other house's tariff.
   #
   # Note: we cache the RAW general_price (which is in $/kWh, e.g. 0.17 for
   # 17c). Amber publishes new prices every 5 min, so a 15-min cache window
@@ -804,25 +808,26 @@ template:
   # to bound the risk during the 15-min window. After 15 min, effective
   # sensor goes unavailable and miner falls to standby.
   # =========================================================================
-  - trigger:
-      - platform: state
-        entity_id: sensor.amber_haberfield_general_price
-        not_to:
-          - "unavailable"
-          - "unknown"
-          - "none"
-          - ""
-    sensor:
+  - sensor:
       - name: "Amber Price Cached"
         unique_id: amber_price_cached
         unit_of_measurement: "$/kWh"
         device_class: monetary
         state_class: measurement
-        state: "{{ trigger.to_state.state }}"
+        state: >-
+          {% set e = state_attr('sensor.avalon_site_profile', 'price_entity') or '' %}
+          {% set v = states(e) if e else 'unknown' %}
+          {{ v if v not in ['unavailable', 'unknown', 'none', ''] else (this.state if (e and this.attributes.source_entity | default('') == e) else 'unknown') }}
         attributes:
-          last_good_ts: "{{ now().timestamp() }}"
-          last_good_iso: "{{ now().isoformat(timespec='seconds') }}"
-          source_entity: "sensor.amber_haberfield_general_price"
+          last_good_ts: >-
+            {% set e = state_attr('sensor.avalon_site_profile', 'price_entity') or '' %}
+            {% set v = states(e) if e else 'unknown' %}
+            {{ (as_timestamp(states[e].last_updated) | int(0)) if (e and v not in ['unavailable', 'unknown', 'none', '']) else (this.attributes.last_good_ts | default(0)) }}
+          last_good_iso: >-
+            {% set e = state_attr('sensor.avalon_site_profile', 'price_entity') or '' %}
+            {% set v = states(e) if e else 'unknown' %}
+            {{ states[e].last_updated.isoformat(timespec='seconds') if (e and v not in ['unavailable', 'unknown', 'none', '']) else (this.attributes.last_good_iso | default('never')) }}
+          source_entity: "{{ state_attr('sensor.avalon_site_profile', 'price_entity') or '' }}"
 
   - binary_sensor:
 
@@ -1835,12 +1840,14 @@ automation:
     alias: "Avalon: Emergency Price Shutdown"
     mode: single
     trigger:
-      - platform: numeric_state
-        entity_id: sensor.amber_haberfield_general_price
-        above: 0.30
-      - platform: state
-        entity_id: binary_sensor.amber_haberfield_price_spike
-        to: "on"
+      - platform: template
+        value_template: >-
+          {% set e = state_attr('sensor.avalon_site_profile', 'price_entity') or '' %}
+          {{ (states(e) | float(0)) > 0.30 if e else false }}
+      - platform: template
+        value_template: >-
+          {% set e = state_attr('sensor.avalon_site_profile', 'spike_entity') or '' %}
+          {{ is_state(e, 'on') if e else false }}
     action:
       - service: shell_command.avalon_off
       - service: logbook.log
