@@ -102,6 +102,18 @@ def num(v):
         return None
 
 
+def settle():
+    """An input written between ticks is only in the sensor on the NEXT tick.
+
+    The counter block is a trigger template sensor on a 10 s time_pattern, so a value written by
+    set_profile, or by up()'s input forcing, reaches it only when it next renders. Reading
+    source_state in the same second as the write returns the PREVIOUS tick (run 1, 27/11: W1 read 8 s
+    early as not_garage/not_mining, W6 read guard=passed on the tick before the guard profile).
+    sleep_to_grid waits to the next boundary plus the harness's own 3 s margin.
+    """
+    rt.sleep_to_grid()
+
+
 def set_profile(name, price=None):
     p = SD["profiles"][name]
     for k in ("s", "b", "g", "l", "e"):
@@ -109,6 +121,7 @@ def set_profile(name, price=None):
     if price is not None:
         rt.api("POST", "services/input_number/set_value", {"entity_id": "input_number.test_price", "value": price})
     say("profile %s -> %s (price %s)" % (name, p, "unchanged" if price is None else price))
+    settle()
 
 
 def up():
@@ -191,6 +204,21 @@ def wait_state(want, timeout=900, step=5):
     return False
 
 
+def wait_gap(pin, timeout=900, step=5):
+    """Wait until the gap attribute is the pinned value. gap_w is '' until the Envoy check runs."""
+    want, tol = pin[0], pin[1]
+    end = time.time() + timeout
+    while time.time() < end:
+        g = num(attr(STATE, "gap_w"))
+        if g is not None and abs(g - want) <= tol:
+            say("gap_w -> %s W (pin %s +/- %s W)" % (g, want, tol))
+            return True
+        time.sleep(step)
+    record("wait for gap %s +/- %s W" % (want, tol), False,
+           "gap_w still %r after %d s (band %r)" % (attr(STATE, "gap_w"), timeout, attr(STATE, "band_w")))
+    return False
+
+
 def window(label, per_hour):
     exp = {k: v * SD["window_s"] / 3600.0 for k, v in per_hour.items()}
     rt.sleep_to_grid()
@@ -268,6 +296,7 @@ def run():
     if not check_standins():
         return
     leg = {l["id"]: l for l in SD["legs"]}
+    settle()  # up() forced site/inputs this second; read the tick that carries them, not the one before
 
     # W1 first, while the ten-minute means are still warming (coverage is low for the first ~8 min, so
     # this window cannot run into the disagree transition; the proofs below then use that same wait).
@@ -287,9 +316,12 @@ def run():
         window("W2 disagree", leg["W2"]["per_hour"])
         expect_attrs("W2", leg["W2"]["attrs"])
 
-    # W3: E comes back to S
+    # W3: E comes back to S. `state == ok` is the gap dipping inside the band, not the means agreeing:
+    # in run 1 the crossing came at gap 577 W against a 579 W band and the pin (0 +/- 5 W) was still
+    # 491 W 70 s later. The pin lands when the lagging envoy mean ages out of the ten-minute window,
+    # so wait on the pin itself, then take the window.
     set_profile("sunny")
-    if wait_state("ok", timeout=420):
+    if wait_state("ok", timeout=420) and wait_gap(leg["W3"]["attrs"]["gap_w"], timeout=900):
         window("W3 agreed", leg["W3"]["per_hour"])
         expect_attrs("W3", leg["W3"]["attrs"])
 
