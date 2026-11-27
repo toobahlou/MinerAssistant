@@ -14,3 +14,8 @@
       - sensor.avalon_display_cost_cents
       - sensor.avalon_display_cost_unknown_kwh
       - sensor.avalon_display_site
+      # P16: the source state is the line that answers "why does it say not measured" in the
+      # two-week log, and the two ten-minute means are what its Envoy check judged.
+      - sensor.avalon_display_source_state
+      - sensor.avalon_pw_solar_10m_mean
+      - sensor.avalon_envoy_solar_10m_mean

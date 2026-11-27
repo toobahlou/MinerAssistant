@@ -1,0 +1,68 @@
+# TEST ONLY (source_door.py). Stands in for the two meters the P16 sources read:
+#   sensor.powerwall_192_168_1_123_{solar,battery,site,load}_power   (the Powerwall, kW)
+#   sensor.envoy_122427013356_current_power_production               (the Envoy, kW)
+#
+# The names are chosen so HA's slug makes EXACTLY the ids the shipped package reads. Each sensor is
+# a template sensor on a 10 s time_pattern reading an input_text, so it RE-REPORTS every 10 s even
+# when the value has not changed - the shape of a polled integration, and the thing the package's
+# stale test depends on. source_door.py proves last_reported moves on a flat value before it relies
+# on it.
+#
+# An input_text can hold a non-number ("n/a"), which is how the door makes a source unreadable.
+input_text:
+  src_s:
+    name: standin solar
+    initial: "3.863"
+  src_b:
+    name: standin battery
+    initial: "-2.943"
+  src_g:
+    name: standin site
+    initial: "-0.038"
+  src_l:
+    name: standin load
+    initial: "1.156"
+  src_e:
+    name: standin envoy production
+    initial: "4.6"
+
+template:
+  - triggers:
+      - trigger: time_pattern
+        seconds: "/10"
+    sensor:
+      - name: "Powerwall 192.168.1.123 Solar Power"
+        unique_id: standin_pw_solar_power
+        default_entity_id: sensor.powerwall_192_168_1_123_solar_power
+        unit_of_measurement: kW
+        device_class: power
+        state_class: measurement
+        state: "{{ states('input_text.src_s') }}"
+      - name: "Powerwall 192.168.1.123 Battery Power"
+        unique_id: standin_pw_battery_power
+        default_entity_id: sensor.powerwall_192_168_1_123_battery_power
+        unit_of_measurement: kW
+        device_class: power
+        state_class: measurement
+        state: "{{ states('input_text.src_b') }}"
+      - name: "Powerwall 192.168.1.123 Site Power"
+        unique_id: standin_pw_site_power
+        default_entity_id: sensor.powerwall_192_168_1_123_site_power
+        unit_of_measurement: kW
+        device_class: power
+        state_class: measurement
+        state: "{{ states('input_text.src_g') }}"
+      - name: "Powerwall 192.168.1.123 Load Power"
+        unique_id: standin_pw_load_power
+        default_entity_id: sensor.powerwall_192_168_1_123_load_power
+        unit_of_measurement: kW
+        device_class: power
+        state_class: measurement
+        state: "{{ states('input_text.src_l') }}"
+      - name: "Envoy 122427013356 Current Power Production"
+        unique_id: standin_envoy_production
+        default_entity_id: sensor.envoy_122427013356_current_power_production
+        unit_of_measurement: kW
+        device_class: power
+        state_class: measurement
+        state: "{{ states('input_text.src_e') }}"

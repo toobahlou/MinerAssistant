@@ -1,0 +1,327 @@
+"""Source door for packages/avalon_display.yaml: the five measured sources, the Envoy check, stale.
+
+    python -I tests/avalon-counters/source_door.py      up, run every leg on the real clock (about 17 min), then remove everything
+
+Runs the SHIPPED package (the command_line site probe is cut out exactly as run_tests.py cuts it,
+and the held site is forced to garage) against stand-ins for the four Powerwall sensors and the
+Envoy (config/standins_sources.yaml). Expected values live in expected.json under "source_door",
+written before the first run.
+
+What only a running HA can prove, and this proves it:
+  * last_reported moves when the value does NOT change, so the 120 s stale test is about silence,
+    not about a reading sitting still;
+  * age_coverage_ratio starts at 0 off a single sample and fills as reports arrive, so "warming"
+    cannot be passed by a mean off one tick, and the check only runs past cover_min (0.8);
+  * a mean from BOTH meters is what the check judges: 737 W apart at coverage is `disagree` and
+    blocks attribution, then clears as the lagging mean catches up;
+  * the counters move by the shares in the shipped variable block: solar/battery at 0 c, the grid
+    slice costed, the negative price path, the miner-above-load guard, and a non-number source;
+  * the tick's sum check holds on live counters.
+
+Standard library only. Containers: avalon-p16-src (+ its volume). Removed at the end, always.
+"""
+import hashlib
+import json
+import os
+import sys
+import tempfile
+import time
+import urllib.request
+
+# python -I does not put the script's directory on sys.path (it implies -P), so the sibling import
+# has to be wired by hand. site_door.py in C2 has the same import and the same -I in its docstring
+# and would die with ModuleNotFoundError before it starts.
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+import run_tests as rt
+
+HA, VOL, PORT = "avalon-p16-src", "avalon-p16-src-config", 18125
+rt.NAME, rt.VOL, rt.PORT = HA, VOL, PORT
+rt.BASE = "http://127.0.0.1:%d" % PORT
+rt.CLIENT_ID = rt.BASE + "/"
+rt.WORK = os.path.join(tempfile.gettempdir(), "avalon_p16_src_work")
+rt.TOKFILE = os.path.join(rt.WORK, "tokens.json")
+
+SD = rt.EXP["source_door"]
+STATE = "sensor.avalon_display_source_state"
+SIX = ["solar_kwh", "battery_kwh", "grid_ren_kwh", "grid_other_kwh", "grid_unsplit_kwh", "unattributed_kwh"]
+SRC = {
+    "s": "sensor.powerwall_192_168_1_123_solar_power",
+    "b": "sensor.powerwall_192_168_1_123_battery_power",
+    "g": "sensor.powerwall_192_168_1_123_site_power",
+    "l": "sensor.powerwall_192_168_1_123_load_power",
+    "e": "sensor.envoy_122427013356_current_power_production",
+}
+PW_MEAN, EN_MEAN = "sensor.avalon_pw_solar_10m_mean", "sensor.avalon_envoy_solar_10m_mean"
+
+results, log = [], []
+
+
+def say(msg):
+    line = "%s  %s" % (time.strftime("%H:%M:%S"), msg)
+    print(line, flush=True)
+    log.append(line)
+
+
+def record(label, ok, detail=""):
+    results.append((label, bool(ok)))
+    say("%s  %s %s" % ("PASS" if ok else "FAIL", label, detail))
+
+
+# ------------------------------------------------------------------ HA plumbing
+def post_text(path, body):
+    """POST /api/template returns text/plain, which rt.raw() cannot parse; this is the one call that needs it."""
+    hdr = {"Content-Type": "application/json", "Authorization": "Bearer " + rt.token()}
+    rq = urllib.request.Request(rt.BASE + path, data=json.dumps(body).encode(), headers=hdr, method="POST")
+    with urllib.request.urlopen(rq, timeout=20) as r:
+        return r.read().decode()
+
+
+def tpl(expr):
+    return post_text("/api/template", {"template": expr}).strip()
+
+
+def attr(eid, name):
+    s = rt.state(eid) or {}
+    return (s.get("attributes") or {}).get(name)
+
+
+def src():
+    s = rt.state(STATE) or {}
+    return s.get("state"), (s.get("attributes") or {})
+
+
+def num(v):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def set_profile(name, price=None):
+    p = SD["profiles"][name]
+    for k in ("s", "b", "g", "l", "e"):
+        rt.api("POST", "services/input_text/set_value", {"entity_id": "input_text.src_" + k, "value": str(p[k])})
+    if price is not None:
+        rt.api("POST", "services/input_number/set_value", {"entity_id": "input_number.test_price", "value": price})
+    say("profile %s -> %s (price %s)" % (name, p, "unchanged" if price is None else price))
+
+
+def up():
+    down(quiet=True)
+    d = rt.build_config(sources=True)
+    rt.sh(["docker", "volume", "create", VOL])
+    rt.sh(["docker", "create", "--name", HA, "--memory", "1g", "-v", VOL + ":/config", "-p", "%d:8123" % PORT,
+           "-e", "TZ=Australia/Sydney", rt.IMAGE])
+    rt.sh(["docker", "cp", d + os.sep + ".", HA + ":/config"])
+    rt.sh(["docker", "start", HA])
+    rt.onboard()
+    rt.wait_ready()
+    rt.set_inputs({"power_w": 800, "price": SD["price"], "renewables": SD["renewables"], "heat": True,
+                   "price_ok": True, "renew_ok": True})
+    rt.set_inputs({"site": "garage"})
+    say("up: %s at %s, held site forced to garage, miner 800 W" % (HA, rt.IMAGE))
+
+
+def down(quiet=False):
+    names = rt.sh(["docker", "ps", "-a", "--format", "{{.Names}}"], check=False).split()
+    gone = [n for n in (HA,) if n in names]
+    rt.sh(["docker", "rm", "-f", HA], check=False)
+    rt.sh(["docker", "volume", "rm", "-f", VOL], check=False)
+    if not quiet:
+        say("removed container %s, volume %s" % (gone, VOL))
+
+
+def check_standins():
+    missing = [e for e in SRC.values() if rt.state(e) is None]
+    if missing:
+        live = sorted(x["entity_id"] for x in rt.api("GET", "states")
+                      if "powerwall" in x["entity_id"] or "envoy" in x["entity_id"])
+        record("stand-in entity ids", False, "missing %s; live powerwall/envoy ids: %s" % (missing, live))
+        return False
+    record("stand-in entity ids", True, "%d ids, the exact ones the package reads" % len(SRC))
+    return True
+
+
+def last_reported_proof():
+    """The premise the stale test rests on: an UNCHANGED reading still moves last_reported."""
+    eid = SRC["s"]
+    a_rep, a_upd = tpl("{{ states.%s.last_reported.isoformat() }}" % eid), tpl("{{ states.%s.last_updated.isoformat() }}" % eid)
+    v0 = tpl("{{ states('%s') }}" % eid)
+    time.sleep(35)
+    b_rep, b_upd = tpl("{{ states.%s.last_reported.isoformat() }}" % eid), tpl("{{ states.%s.last_updated.isoformat() }}" % eid)
+    v1 = tpl("{{ states('%s') }}" % eid)
+    moved = a_rep < b_rep
+    record("last_reported moves on an unchanged value", (v0 == v1) and moved,
+           "value %s -> %s | last_reported %s -> %s | last_updated %s -> %s"
+           % (v0, v1, a_rep, b_rep, a_upd, b_upd))
+    return moved
+
+
+def coverage_proof():
+    """One sample gives 0 coverage; coverage then grows with the window, not with 'a mean exists'."""
+    cov_s, cov_e, mean_s, mean_e = (tpl("{{ state_attr('%s','age_coverage_ratio') }}" % PW_MEAN),
+                                    tpl("{{ state_attr('%s','age_coverage_ratio') }}" % EN_MEAN),
+                                    tpl("{{ states('%s') }}" % PW_MEAN), tpl("{{ states('%s') }}" % EN_MEAN))
+    c1 = num(cov_s)
+    time.sleep(40)
+    c2 = num(tpl("{{ state_attr('%s','age_coverage_ratio') }}" % PW_MEAN))
+    grew = (c1 is not None and c2 is not None and c2 > c1)
+    record("coverage counts samples, not samples-with-a-change", c1 is not None and grew,
+           "solar cover %s -> %s while the mean stayed %s (envoy mean %s)" % (cov_s, c2, mean_s, mean_e))
+    return c1
+
+
+def wait_state(want, timeout=900, step=5):
+    end, seen = time.time() + timeout, []
+    while time.time() < end:
+        st, a = src()
+        if st != (seen[-1] if seen else None):
+            seen.append(st)
+            say("source_state -> %s (envoy_check %s, gap %s W, band %s W, cover %s/%s)"
+                % (st, a.get("envoy_check"), a.get("gap_w"), a.get("band_w"), a.get("solar_cover"), a.get("envoy_cover")))
+        if st == want:
+            return True
+        time.sleep(step)
+    record("wait for %s" % want, False, "still %s after %d s" % (src()[0], timeout))
+    return False
+
+
+def window(label, per_hour):
+    exp = {k: v * SD["window_s"] / 3600.0 for k, v in per_hour.items()}
+    rt.sleep_to_grid()
+    before = rt.read_counters()
+    time.sleep(SD["window_s"])
+    after = rt.read_counters()
+    say("counters over %d s, expected vs actual:" % SD["window_s"])
+    rt.compare(before, after, exp, label, results)
+    d = {c: (after[c] - before[c]) if (before[c] is not None and after[c] is not None) else None for c in rt.COUNTERS}
+    if any(d[c] is None for c in SIX + ["kwh"]):
+        record(label + " sum check", False, "a counter is missing")
+    else:
+        s6 = sum(d[c] for c in SIX)
+        resid = abs(s6 - d["kwh"])
+        record(label + " sum check", resid <= 5e-6,
+               "solar+battery+ren+other+unsplit+unattributed %.9f  kwh %.9f  residual %.1e" % (s6, d["kwh"], resid))
+
+
+def expect_attrs(label, want):
+    ok = True
+    for k, v in want.items():
+        got = attr(STATE, k)
+        if v == "empty":
+            good = got == ""
+        elif isinstance(v, (list, tuple)):
+            g = num(got)
+            good = g is not None and abs(g - v[0]) <= v[1]
+        elif isinstance(v, float):
+            g = num(got)
+            good = g is not None and abs(g - v) <= 1e-5
+        else:
+            good = got == v or num(got) == v
+        ok &= good
+        say("   attr %-14s expected %-12s actual %-12s %s" % (k, v, repr(got), "ok" if good else "FAIL"))
+    record(label + " attributes", ok)
+
+
+def restart_leg():
+    """A fresh statistics window: the first coverage off ONE sample is 0, and the check cannot run."""
+    rt.sh(["docker", "restart", HA])
+    rt.wait_api()
+    first = None
+    end = time.time() + 90
+    while time.time() < end:
+        c = num(tpl("{{ state_attr('%s','age_coverage_ratio') }}" % PW_MEAN))
+        if c is not None:
+            first = c
+            break
+        time.sleep(1)
+    st, a = src()
+    record("one sample gives 0 coverage (after a restart)", first == 0.0,
+           "first coverage read off the fresh window %r, envoy_check %s, state %s" % (first, a.get("envoy_check"), st))
+    rt.wait_ready()
+    say("after the restart the box is healthy again")
+
+
+def hash_bar():
+    inside = rt.sh(["docker", "exec", HA, "cat", "/config/packages/avalon_display.yaml"]).replace("\r\n", "\n").encode()
+    shipped = open(os.path.join(rt.REPO, "packages", "avalon_display.yaml"), "rb").read().replace(b"\r\n", b"\n")
+    a, b = hashlib.sha256(inside).hexdigest(), hashlib.sha256(shipped).hexdigest()
+    record("package the container runs is the file in the tree", a == b, "sha256 %s" % a)
+
+
+def run():
+    if not check_standins():
+        return
+    leg = {l["id"]: l for l in SD["legs"]}
+
+    # W1 first, while the ten-minute means are still warming (coverage is low for the first ~8 min, so
+    # this window cannot run into the disagree transition; the proofs below then use that same wait).
+    st, a = src()
+    record("W1 state while warming", st == leg["W1"]["state"] and a.get("envoy_check") == leg["W1"]["envoy_check"],
+           "state %s, envoy_check %s, guard %s, cover %s/%s"
+           % (st, a.get("envoy_check"), a.get("guard"), a.get("solar_cover"), a.get("envoy_cover")))
+    window("W1 warming", leg["W1"]["per_hour"])
+    expect_attrs("W1", leg["W1"]["attrs"])
+
+    coverage_proof()
+    last_reported_proof()
+
+    # W2: coverage passes, the means disagree
+    say("waiting for both means to cover %.0f %% of the ten minutes" % (100 * SD["cover_min"]))
+    if wait_state("disagree", timeout=900):
+        window("W2 disagree", leg["W2"]["per_hour"])
+        expect_attrs("W2", leg["W2"]["attrs"])
+
+    # W3: E comes back to S
+    set_profile("sunny")
+    if wait_state("ok", timeout=420):
+        window("W3 agreed", leg["W3"]["per_hour"])
+        expect_attrs("W3", leg["W3"]["attrs"])
+
+    # W4: battery charging with a real import
+    set_profile("import")
+    if wait_state("ok", timeout=300):
+        window("W4 import", leg["W4"]["per_hour"])
+        expect_attrs("W4", leg["W4"]["attrs"])
+
+    # W5: grid only at a negative price
+    set_profile("grid_only", price=SD["price_neg"])
+    if wait_state("ok", timeout=300):
+        window("W5 negative price", leg["W5"]["per_hour"])
+        expect_attrs("W5", leg["W5"]["attrs"])
+    rt.api("POST", "services/input_number/set_value", {"entity_id": "input_number.test_price", "value": SD["price"]})
+
+    # W6: the miner is above the load it is metered with
+    set_profile("guard")
+    if wait_state("ok", timeout=300):
+        st, a = src()
+        record("W6 guard trips", a.get("guard") == leg["W6"]["guard"],
+               "guard %s, attributed %s" % (a.get("guard"), a.get("attributed")))
+        window("W6 guard", leg["W6"]["per_hour"])
+        expect_attrs("W6", leg["W6"]["attrs"])
+
+    # W7: a source reading that is not a number
+    set_profile("pw_bad")
+    if wait_state("powerwall_stale", timeout=120):
+        window("W7 unreadable source", leg["W7"]["per_hour"])
+        expect_attrs("W7", leg["W7"]["attrs"])
+
+    restart_leg()
+    hash_bar()
+
+
+if __name__ == "__main__":
+    try:
+        up()
+        run()
+    finally:
+        down()
+    print("\nSUMMARY")
+    for label, ok in results:
+        print("  %-62s %s" % (label, "PASS" if ok else "FAIL"))
+    bad = [l for l, ok in results if not ok]
+    print("%d/%d PASS%s" % (len(results) - len(bad), len(results), "" if not bad else ", FAILED: " + ", ".join(bad)))
+    sys.exit(1 if bad else 0)
