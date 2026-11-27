@@ -184,12 +184,13 @@ def write_probe_config(doc, outdir):
     site = named(doc, "Avalon Site")
     prof = named(doc, "Avalon Site Profile")
     cache = named(doc, "Amber Price Cached")
+    eff = named(doc, "Amber Price Effective")
     shutdown = shutdown_automation(doc)
     cfg = {
         "homeassistant": {"name": "bedroom-tariff-door", "time_zone": "Australia/Sydney"},
         "http": {"server_port": 8123},
         "logbook": {},
-        "template": [{"sensor": [site, prof, cache]}],
+        "template": [{"sensor": [site, prof, cache, eff]}],
         "automation": [shutdown],
         # The only rewrite: the trigger is under test, not the nc bytes.
         "shell_command": {"avalon_off": "/bin/bash -c 'date -u +%FT%TZ >> " + STOP_LOG + "'"},
@@ -474,21 +475,26 @@ def run_cases(doc):
         set_addr(ADDR_BEDROOM)
         base3 = stops()
         set_price(BEDROOM_PRICE, "0.25")
-        c_low = stops() - base3
+        n_low = stops()
         set_price(BEDROOM_PRICE, "0.45")
-        c_high = stops() - base3
+        n_high = stops()
         set_price(GARAGE_PRICE, "0.10")      # drop first: 0.31 -> 0.60 is no crossing
-        c_armed = stops() - c_high
+        n_armed = stops()
         set_price(GARAGE_PRICE, "0.60")      # 0.10 -> 0.60 IS a crossing on a garage pin
-        after_cross = stops() - c_high
-        c_total = stops() - base3            # read, not added up
-        d_low, d_high, d_cross = c_low, c_high - c_low, after_cross - c_armed
+        n_cross = stops()
+        # Four absolute reads in one frame, differenced once. A count minus a
+        # delta is not a delta: that frame mix read 2 where the log was silent.
+        d_low = n_low - base3                # bedroom 0.25
+        d_high = n_high - n_low              # bedroom 0.45
+        d_armed = n_armed - n_high           # the drop, which must arm silently
+        d_cross = n_cross - n_high           # everything after the 0.45 fire: must be 0
+        c_total = n_cross - base3
         door("K3", "0,1,0 new stops", "{},{},{}".format(d_low, d_high, d_cross),
-             (d_low, d_high, d_cross) == (0, 1, 0) and c_armed == 0,
-             "bedroom 0.25 -> {} new; bedroom 0.45 -> {} new; garage 0.10 (armed, must "
-             "stay silent) -> {} new; garage 0.10 -> 0.60 while bedroom is in force -> "
+             (d_low, d_high, d_cross) == (0, 1, 0) and d_armed == 0,
+             "bedroom 0.25 -> {} new; bedroom 0.45 -> {} new; garage 0.10 armed, "
+             "{} new (must be 0); garage 0.10 -> 0.60 while bedroom is in force -> "
              "{} new; cumulative {}".format(
-                 d_low, d_high, c_armed, d_cross, c_total))
+                 d_low, d_high, d_armed, d_cross, c_total))
 
         # ---- K4: the cache follows the bedroom entity ------------------
         set_price(BEDROOM_PRICE, "0.45")
@@ -537,6 +543,13 @@ def run_cases(doc):
         # live value reads unknown, never the other house's tariff. The
         # shutdown template is already true (bedroom 0.45 since K4b), so the
         # move onto a garage priced at 0.45 is not a crossing and must not fire.
+        # The probe lifts this sensor by name; a drift in the config must fail
+        # this row with a line, never read as a silent None off a 404.
+        eff_probe = ha.state("sensor.amber_price_effective")
+        eff_present = eff_probe.get("state") != "<404>"
+        if not eff_present:
+            print("   K4d: sensor.amber_price_effective is not in the probe config "
+                  "(ha.state returned <404>) - write_probe_config must lift it by name")
         set_price(GARAGE_PRICE, "0.45")
         before_move = stops()
         set_addr(ADDR_GARAGE)
@@ -559,7 +572,7 @@ def run_cases(doc):
         ga, gha, bua, xa = (s.get("attributes", {}) for s in (s_g, s_gh, s_bu, s_x))
         door("K4d", "held at the garage, unknown across the move",
              "{} / {} / {}".format(s_gh["state"], s_bu["state"], s_x["state"]),
-             at_garage == 0
+             eff_present and at_garage == 0
              and s_g["state"] == "0.45" and ga.get("source_entity") == GARAGE_PRICE
              and s_gh["state"] == "0.45" and gha.get("source_entity") == GARAGE_PRICE
              and ts_of(s_gh) == ts_g
@@ -576,13 +589,13 @@ def run_cases(doc):
              "{} ({!r}); then the move to the bedroom -> cache {} tagged {!r}, effective "
              "{} - none of the held 0.45 survives the move. K4 is the other half of the "
              "pair: the identical 0.45 reads {} when it is tagged with the entity in "
-             "force.".format(
+             "force. Probe sensor present: {}.".format(
                  at_garage, s_gh["state"], gha.get("source_entity"), ts_of(s_gh),
                  eff_gh["state"], eff_gh.get("attributes", {}).get("source"),
                  s_bu["state"], bua.get("source_entity"),
                  eff_bu["state"], eff_bu.get("attributes", {}).get("source"),
                  s_x["state"], xa.get("source_entity"), eff_x["state"],
-                 s_g["state"]))
+                 s_g["state"], eff_present))
 
         # ---- K4c: a frozen numeric source stops advancing the stamp ----
         set_price(BEDROOM_PRICE, "0.25")
