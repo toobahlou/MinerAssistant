@@ -124,11 +124,12 @@ sensor:
       minutes: 10
 
 template:
-  # The HELD site. Same id as before, so the card and recorder keep working. Input is
-  # sensor.avalon_site, the one address table — the 10 s probe below is liveness only. Each 10 s
-  # tick: if the input agrees with the held site nothing is pending. If it differs, the new value
-  # starts a clock, and only a value that has stood for hold_s is taken. HA restores state and
-  # attributes on restart, so the held site survives one.
+  # The HELD site. Same id as before, so the card and recorder keep working. Input is the
+  # 10 s probe below, sensor.avalon_display_site_raw; sensor.avalon_site is the address table
+  # that answers the same question. Each 10 s tick: if the input agrees with the held site
+  # nothing is pending. If it differs, the new value starts a clock, and only a value that has
+  # stood for hold_s is taken. HA restores state and attributes on restart, so the held site
+  # survives one.
   - triggers:
       - trigger: time_pattern
         seconds: "/10"

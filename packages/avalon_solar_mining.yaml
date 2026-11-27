@@ -266,7 +266,7 @@
 # v6.4 CHANGELOG — amber price resilience
 #   Same architectural fault as v6.3 temp issue, different upstream. Amber
 #   API blips (transient, often <2 min) were causing the same cascade:
-#   sensor.amber_haberfield_general_price → unavailable → mining_state priority 2 trips
+#   the site's price entity → unavailable → mining_state priority 2 trips
 #   → standby_night → 5 min later avalon_stop_mining → miner off. Lived
 #   with this for ages because the miner wasn't in the bedroom; now it is,
 #   and a 90-second Amber blip = a cold room.
