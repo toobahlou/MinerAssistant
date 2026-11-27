@@ -34,6 +34,17 @@ def sh(args, check=True, input=None):
     return r.stdout
 
 
+def sh_rc(args, input=None):
+    """Run a command and keep the return code: (rc, stdout, stderr), never raising.
+
+    Only for questions whose answer must distinguish "the answer was empty" from "nothing
+    answered". A re-list read through sh(check=False) returns '' for both an empty list and a
+    dead engine, so any check built on stdout alone passes when docker is not there to testify.
+    """
+    r = subprocess.run(args, capture_output=True, text=True, input=input)
+    return r.returncode, r.stdout, r.stderr
+
+
 # ------------------------------------------------------------------ config + container
 def cut_probe(src):
     """The one transformation build_config applies to the shipped package when the probe is not live.

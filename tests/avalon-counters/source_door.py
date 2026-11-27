@@ -153,13 +153,44 @@ def down(quiet=False):
         # The door's own word on cleanup is not evidence: run 2 printed "removed container [], volume
         # avalon-p16-src-config" while the volume still existed. Re-list after the rm and record it,
         # so the SUMMARY carries the door's own post-run listing next to the operator's.
-        left_c = rt.sh(["docker", "ps", "-a", "--format", "{{.Names}}"], check=False).split()
-        left_v = rt.sh(["docker", "volume", "ls", "--format", "{{.Name}}"], check=False).split()
+        #
+        # The re-list answers TWO questions, and the second one is why this is not rt.sh: that the
+        # objects are absent, AND that docker was there to be asked. Read through sh(check=False) a
+        # dead engine returns the same '' as an empty list, so `not survived` alone records PASS "are
+        # gone" on a run that lost the engine mid-cleanup - this lane's own failure mode (runs 4, 5,
+        # and the 15:12/15:56 drops). The return code is what turns absence into testimony; without
+        # it the row says UNPROVEN and FAILs, which is the only honest verdict for silence.
+        #
+        # `docker info` is asked FIRST and gated too: it is the one call that says the daemon was
+        # reachable at all, so a run where the engine answered `ps` off a stale socket but not the
+        # volume API cannot pass on the strength of two empty strings. All three codes go into the
+        # PASS label, so the reader does not have to take "are gone" on trust.
+        rc_i, _, err_i = rt.sh_rc(["docker", "info"])
+        rc_c, out_c, err_c = rt.sh_rc(["docker", "ps", "-a", "--format", "{{.Names}}"])
+        rc_v, out_v, err_v = rt.sh_rc(["docker", "volume", "ls", "--format", "{{.Name}}"])
+        left_c, left_v = out_c.split(), out_v.split()
         survived = [n for n in left_c if n == HA] + [v for v in left_v if v == VOL]
+        answered = rc_i == 0 and rc_c == 0 and rc_v == 0
         say("removed container %s, volume %s" % (gone, VOL))
-        record("cleanup: %s and %s are gone" % (HA, VOL), not survived,
-               "post-rm ps -a avalon* %s | volume ls avalon* %s"
-               % ([n for n in left_c if n.startswith("avalon")], [v for v in left_v if v.startswith("avalon")]))
+        if answered and not survived:
+            record("cleanup: %s and %s are gone (docker info %d, ps %d, volume ls %d)"
+                   % (HA, VOL, rc_i, rc_c, rc_v), True,
+                   "post-rm ps -a avalon* %s | volume ls avalon* %s"
+                   % ([n for n in left_c if n.startswith("avalon")],
+                      [v for v in left_v if v.startswith("avalon")]))
+        elif answered:
+            # Docker spoke and named the objects: the cleanup did not happen. A separate row from the
+            # silent case, because "docker did not answer" would be a false description of this.
+            record("cleanup FAILED: %s still present (ps %s, volume %s)"
+                   % (survived, rc_c, rc_v), False,
+                   "post-rm ps -a avalon* %s | volume ls avalon* %s"
+                   % ([n for n in left_c if n.startswith("avalon")],
+                      [v for v in left_v if v.startswith("avalon")]))
+        else:
+            said = (err_i.strip() or err_c.strip() or err_v.strip()).splitlines()
+            record("cleanup unproven: docker did not answer (docker info rc %d, ps rc %d, volume rc %d)"
+                   % (rc_i, rc_c, rc_v), False,
+                   "nothing re-listed to read%s" % (", stderr: " + said[0][:160] if said else ""))
 
 
 def check_standins():
