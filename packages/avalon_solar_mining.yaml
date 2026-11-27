@@ -1136,10 +1136,15 @@ template:
             {% set temp_raw = states('sensor.bedroom_temp_effective') %}
 
             {% set solar_bad = solar_raw in ['unavailable','unknown'] %}
+            {# temp_guard is one predicate read twice: the unavailable guard below
+               and row 2's label. Gated on auto_heat on purpose — with heating off,
+               temperature is not an input to any row that can fire. #}
+            {% set temp_guard = auto_heat and temp_raw in ['unavailable','unknown'] %}
             {% set unavailable = price_raw in ['unavailable','unknown','none','']
                               or mbe_raw   in ['unavailable','unknown','0']
                               or nbe_raw   in ['unavailable','unknown','0']
-                              or (auto_solar and solar_bad) %}
+                              or (auto_solar and solar_bad)
+                              or temp_guard %}
 
             {% set price = price_raw | float(99) %}
             {% set solar = solar_raw | float(0) %}
@@ -1171,13 +1176,23 @@ template:
             {% set sun_elev = state_attr('sun.sun', 'elevation') | float(-90) %}
             {% set is_daytime = (solar > 0) if auto_solar else (sun_elev > 0) %}
 
-            {# Hysteresis — use prev state of mining_state, since this helper
-               feeds it. mining_state IS the public-facing state so prev
-               there is the "what we were doing" reference. #}
+            {# Hysteresis — was_active is measured, not a decision. A forced stop
+               (loss prevention) used to leave the chain holding the *stop*
+               thresholds, so a 0.25 kW flicker re-armed the miner, and each cycle
+               reset the restart counter, keeping the 3-strike alarm silent.
+               Fallback: if the miner's own API is unreadable, keep the previous
+               state read — a dead API must not silently become "not active". #}
             {% set prev = states('sensor.mining_state') | default('standby_night') %}
-            {% set was_active = prev in ['solar_mining','solar_spike_guard','solar_night',
-                                         'grid_mining','night_grid_mining','negative_mining',
-                                         'heating_boost','heating_hold'] %}
+            {% set prev_active = prev in ['solar_mining','solar_spike_guard','solar_night',
+                                          'grid_mining','night_grid_mining','negative_mining',
+                                          'heating_boost','heating_hold'] %}
+            {% set draw_w = state_attr('sensor.avalon_miner_stats', 'power_w') %}
+            {% set was_active = (draw_w | float(0)) > 100 if draw_w not in [none, 'unavailable', 'unknown'] else prev_active %}
+
+            {# Row 4's own label. Says which of the two hot paths fired: the
+               thermostat's sticky `hot` (>= 23.5 after a trip) or the safety
+               ceiling. heat_sub is the thermostat's output, not a copy of it. #}
+            {% set hot_cond = ('safety ' ~ (temp_safety | round(1)) ~ '°C ' ~ ('≥' if temp_safety >= hot_ceiling else '<') ~ ' ' ~ hot_ceiling ~ (' · thermostat hot' if heat_sub == 'hot' else '')) if (auto_heat and temp_ok) else ('heating toggle OFF' if not auto_heat else 'no sensor') %}
 
             {# ---------- ROW DEFINITIONS (id → condition + metadata) ---------- #}
             {# Each row: when its `condition` is true, the row fires (unless
@@ -1193,7 +1208,7 @@ template:
               },
               {
                 'id': 2, 'label': 'Inputs available',
-                'cond': ('⚠ critical input unavailable → safe standby' if unavailable else 'all sensors OK'),
+                'cond': ('⚠ bedroom temp unavailable → safe standby' if temp_guard else ('⚠ critical input unavailable → safe standby' if unavailable else 'all sensors OK')),
                 'result_state': 'standby_night', 'result_label': 'Standby',
                 'condition': unavailable,
                 'disabled': false
@@ -1207,9 +1222,9 @@ template:
               },
               {
                 'id': 4, 'label': 'Room hot (≥ ' ~ hot_ceiling ~ '°C)',
-                'cond': ('safety ' ~ (temp_safety | round(1)) ~ '°C ' ~ ('≥' if temp_safety >= hot_ceiling else '<') ~ ' ' ~ hot_ceiling) if (auto_heat and temp_ok) else ('heating toggle OFF' if not auto_heat else 'no sensor'),
+                'cond': hot_cond,
                 'result_state': 'emergency_hot', 'result_label': 'Refused',
-                'condition': (auto_heat and temp_ok and temp_safety >= hot_ceiling),
+                'condition': (auto_heat and temp_ok and (heat_sub == 'hot' or temp_safety >= hot_ceiling)),
                 'disabled': (not auto_heat)
               },
               {
@@ -1244,35 +1259,35 @@ template:
                 'id': 9, 'label': 'Solar spike-day mining (solar ≥ ' ~ (solar_stop if was_active else solar_start) ~ 'kW)',
                 'cond': 'solar ' ~ (solar | round(2)) ~ 'kW · spike_fcst: ' ~ ('ON' if spike_forecast else 'off') if (auto and auto_solar) else (('mining toggle OFF') if not auto else 'solar toggle OFF'),
                 'result_state': 'solar_spike_guard', 'result_label': 'Mining Mode',
-                'condition': (auto and auto_solar and spike_forecast and ((was_active and solar >= solar_stop) or (not was_active and solar >= solar_start))),
+                'condition': (auto and auto_solar and spike_forecast and ((was_active and solar >= solar_stop) or (not was_active and solar >= solar_start)) and heat_sub != 'hot'),
                 'disabled': (not (auto and auto_solar))
               },
               {
                 'id': 10, 'label': 'Solar mining (solar ≥ ' ~ (solar_stop if was_active else solar_start) ~ 'kW)',
                 'cond': 'solar ' ~ (solar | round(2)) ~ 'kW' if (auto and auto_solar) else (('mining toggle OFF') if not auto else 'solar toggle OFF'),
                 'result_state': 'solar_mining', 'result_label': 'Mining Mode',
-                'condition': (auto and auto_solar and not spike_forecast and ((was_active and solar >= solar_stop) or (not was_active and solar >= solar_start))),
+                'condition': (auto and auto_solar and not spike_forecast and ((was_active and solar >= solar_stop) or (not was_active and solar >= solar_start)) and heat_sub != 'hot'),
                 'disabled': (not (auto and auto_solar))
               },
               {
                 'id': 11, 'label': 'Solar twilight (solar ≥ ' ~ (twilight_stop if was_active else twilight_start) ~ 'kW)',
                 'cond': 'solar ' ~ (solar | round(2)) ~ 'kW · twilight band' if (auto and auto_solar) else (('mining toggle OFF') if not auto else 'solar toggle OFF'),
                 'result_state': 'solar_night', 'result_label': 'Night Mode',
-                'condition': (auto and auto_solar and not spike_forecast and ((was_active and solar >= twilight_stop) or (not was_active and solar >= twilight_start))),
+                'condition': (auto and auto_solar and not spike_forecast and ((was_active and solar >= twilight_stop) or (not was_active and solar >= twilight_start)) and heat_sub != 'hot'),
                 'disabled': (not (auto and auto_solar))
               },
               {
                 'id': 12, 'label': 'Grid mining (price ≤ ' ~ ((grid_stop if was_active else grid_start) * 100) | round(1) ~ 'c)',
                 'cond': (price | round(1)) ~ 'c vs ' ~ ((grid_stop if was_active else grid_start) * 100) | round(1) ~ 'c BE' if auto else 'mining toggle OFF',
                 'result_state': 'grid_mining', 'result_label': 'Mining Mode',
-                'condition': (auto and not price_stale and not spike_forecast and ((was_active and price <= grid_stop) or (not was_active and price <= grid_start))),
+                'condition': (auto and not price_stale and not spike_forecast and ((was_active and price <= grid_stop) or (not was_active and price <= grid_start)) and heat_sub != 'hot'),
                 'disabled': (not auto)
               },
               {
                 'id': 13, 'label': 'Grid night mode (price ≤ ' ~ ((ngrid_stop if was_active else ngrid_start) * 100) | round(1) ~ 'c)',
                 'cond': (price | round(1)) ~ 'c vs ' ~ ((ngrid_stop if was_active else ngrid_start) * 100) | round(1) ~ 'c night BE' if auto else 'mining toggle OFF',
                 'result_state': 'night_grid_mining', 'result_label': 'Night Mode',
-                'condition': (auto and not price_stale and not spike_forecast and ((was_active and price <= ngrid_stop) or (not was_active and price <= ngrid_start))),
+                'condition': (auto and not price_stale and not spike_forecast and ((was_active and price <= ngrid_stop) or (not was_active and price <= ngrid_start)) and heat_sub != 'hot'),
                 'disabled': (not auto)
               },
               {
@@ -1804,7 +1819,10 @@ automation:
             true
           {% else %}
             {% set s = states('sensor.solar_power_3min_average') %}
-            {{ s in ['unavailable', 'unknown'] or (s | float(0)) < 0.4 }}
+            {# 0.2 = the chain's twilight_stop (row 11 lower bound). The chain owns the shoulder band;
+               this backstop must not be the stricter of the two. DOOR C6 pins the
+               two literals together — change them in one edit or fail the build. #}
+            {{ s in ['unavailable', 'unknown'] or (s | float(0)) < 0.2 }}
           {% endif %}
       - condition: template
         value_template: >-

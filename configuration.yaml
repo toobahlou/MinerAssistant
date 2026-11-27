@@ -101,6 +101,14 @@ recorder:
       - counter.avalon_restart_failures
       # --- P12: compact forecast log (packages/avalon_logging.yaml) ---
       - sensor.avalon_log_forecast
+      - sensor.avalon_display_source_state
+      - sensor.avalon_pw_solar_10m_mean
+      - sensor.avalon_envoy_solar_10m_mean
+      # --- B1B2 27/11: the raw Shelly is the discriminator for the dark-temperature lane
+      #     (bedroom temp: 4 of 4 recoveries were an HA start, no self-heal, longest run 37 h).
+      - sensor.shellyhtg3_80b54e335638_temperature
+      - sensor.shellyhtg3_80b54e335638_battery
+      - binary_sensor.shellyhtg3_80b54e335638_external_power
 
 # === Command Line Sensors ===
 command_line:
