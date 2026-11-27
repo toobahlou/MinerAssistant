@@ -75,10 +75,11 @@
 # =============================================================================
 
 command_line:
-  # DISPLAY-ONLY LIVENESS PROBE, not the site answer. The site comes from sensor.avalon_site
-  # (the box's own address, read locally); this probe only says which miner is reachable, which is
-  # the card's cross-check ("box says garage, miner is not answering"). The two host literals stay
-  # here because a command_line `command` cannot be templated. The only word ever sent is `version`.
+  # DISPLAY-ONLY, READ-ONLY. The held site below reads THIS answer: the network decides (see the
+  # header). The command path does not read it - the seven shell commands read
+  # sensor.avalon_site_profile. Attribution on a card, not an instruction to a machine. The two
+  # host literals stay here because a command_line `command` cannot be templated. The only word
+  # ever sent is `version`.
   # Each unanswered address costs 2 s, so a run is 4 s at worst, inside the 10 s poll.
   - sensor:
       name: "Avalon Display Site Raw"
@@ -133,7 +134,7 @@ template:
         seconds: "/10"
     variables:
       hold_s: 300
-      raw_in: "{{ states('sensor.avalon_site') }}"
+      raw_in: "{{ states('sensor.avalon_display_site_raw') }}"
       raw_site: "{{ raw_in if raw_in in ['garage', 'bedroom'] else 'unknown' }}"
       now_ts: "{{ as_timestamp(trigger.now) }}"
     sensor:

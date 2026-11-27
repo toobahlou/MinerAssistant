@@ -605,7 +605,7 @@ def container_doors(pre_rev):
         wire = exec_sh("cat /config/probe.log").replace("\r\n", "\n").strip()
         new = exec_sh("tail -n +{} /config/home-assistant.log".format(before + 1))
         m = re.search(r"return code: (\d+)", new)
-        return {"http": st, "rc": int(m.group(1)) if m else 0, "wire": wire,
+        return {"http": st, "rc": int(m.group(1)) if m else None, "wire": wire,
                 "err": new.strip()[:200]}
 
     def run_pre(verb):
