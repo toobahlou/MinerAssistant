@@ -604,8 +604,21 @@ def container_doors(pre_rev):
         time.sleep(0.4)
         wire = exec_sh("cat /config/probe.log").replace("\r\n", "\n").strip()
         new = exec_sh("tail -n +{} /config/home-assistant.log".format(before + 1))
+        # HA logs "return code: N" only when N is non-zero - a clean command logs
+        # nothing, so the log cannot report success. The stub writes "RC: n" on
+        # every call it sees: that is the success-side signal. A stop loops over
+        # both houses and exits 0 if either answered, so aggregate with min(); a
+        # start that refuses for want of a host never reaches the stub (exit 3)
+        # and falls back to the HA log. No line from either source stays None.
+        stub_rcs = [int(n) for n in re.findall(r"(?m)^RC: (\d+)$", wire)]
         m = re.search(r"return code: (\d+)", new)
-        return {"http": st, "rc": int(m.group(1)) if m else None, "wire": wire,
+        if stub_rcs:
+            rc = min(stub_rcs)
+        elif m:
+            rc = int(m.group(1))
+        else:
+            rc = None
+        return {"http": st, "rc": rc, "wire": wire,
                 "err": new.strip()[:200]}
 
     def run_pre(verb):
