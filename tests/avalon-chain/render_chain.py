@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Avalon mining-chain door — C1..C11.
+"""Avalon mining-chain door — C1..C15.
 
 Renders the REAL `eval:` template extracted from
 `packages/avalon_solar_mining.yaml` (never a copy) with stubbed
@@ -152,6 +152,9 @@ def scenario(
     nbe="9.81",
     elevation=-10,
     clock_hour=20,
+    api_reachable=True,
+    api_error=None,
+    work_mode=1,
 ):
     on_off = lambda b: "on" if b else "off"
     states_map = {
@@ -174,7 +177,12 @@ def scenario(
     attrs_map = {
         "sensor.amber_price_effective": {"is_stale": stale},
         "binary_sensor.heating_conditions_met": {"heating_mode": heat_sub},
-        "sensor.avalon_miner_stats": {"power_w": draw},
+        "sensor.avalon_miner_stats": {
+            "power_w": draw,
+            "api_reachable": api_reachable,
+            "error": api_error,
+            "work_mode": work_mode,
+        },
         "sun.sun": {"elevation": elevation},
         "sensor.bedroom_temp_effective": {"is_stale": False},
     }
@@ -296,10 +304,12 @@ def main():
 
     fid, state, _ = fire(c1)
     hot_cond = str(row(c1, 4)["cond"])
+    hot_label = str(row(c1, 4)["label"])
     d.add("C1", "24.0C + thermostat hot -> row 4 emergency_hot",
-          fid == 4 and state == "emergency_hot" and "thermostat hot" in hot_cond,
-          "expect row 4 emergency_hot: firing_id {} {}; row 4 cond = {!r}".format(
-              fid, state, hot_cond))
+          fid == 4 and state == "emergency_hot" and "thermostat hot" in hot_cond
+          and hot_label.startswith("Room hot (thermostat hot or"),
+          "expect row 4 emergency_hot: firing_id {} {}; label = {!r}; cond = {!r}".format(
+              fid, state, hot_label, hot_cond))
 
     c2 = run(temp="23.4", heat_sub="off")
     fid2, state2, _ = fire(c2)
@@ -367,7 +377,7 @@ def main():
 
     # ---- C10: was_active is measured -------------------------------------
     c10 = run(temp="23.4", heat_sub="off", solar="0.25", draw=0, prev="solar_night",
-              auto_heating=False)
+              auto_heating=False, work_mode=2)
     fid10, state10, _ = fire(c10)
     d.add("C10", "draw 0 W, prev solar_night, solar 0.25 -> refuses (needs 0.3)",
           fid10 != 11,
@@ -389,6 +399,45 @@ def main():
                     site_raw, plug)
     d.add("C11", "recorder include: E6 six ids present once, site_raw/plug out",
           ok11, detail11)
+
+    # ---- C12..C15: the E2 gate, amended 27/11 (Lizy) ----------------------
+    # A 0 W reading is believed only from a healthy poll in a mode that is not
+    # mining. avalon_cgminer.py prints power_w 0 on every failure, so the
+    # previous-state fallback must not depend on the attribute going missing.
+    c12 = run(temp="23.4", heat_sub="off", solar="0.5", draw=0, prev="solar_mining",
+              auto_heating=False, api_reachable=False, api_error="No route to host",
+              work_mode=1)
+    fid12, state12, _ = fire(c12)
+    d.add("C12", "0 W, api unreachable, error set, mode mining -> row 10",
+          fid12 == 10,
+          "expect row 10 on a failed poll: firing_id {} {} (pre leg also reads 10)".format(
+              fid12, state12))
+
+    c13 = run(temp="23.4", heat_sub="off", solar="0.5", draw=0, prev="solar_mining",
+              auto_heating=False, api_reachable=True, api_error=None, work_mode=1)
+    fid13, state13, _ = fire(c13)
+    d.add("C13", "0 W, healthy poll, mode mining -> meter fault, row 10",
+          fid13 == 10,
+          "expect row 10: healthy poll reporting mining at 0 W cannot be idleness; "
+          "firing_id {} {} (pre leg also reads 10)".format(fid13, state13))
+
+    c14 = run(temp="23.4", heat_sub="off", solar="0.5", draw=0, prev="solar_mining",
+              auto_heating=False, api_reachable=True, api_error=None, work_mode=2)
+    fid14, state14, _ = fire(c14)
+    d.add("C14", "0 W, healthy poll, mode night -> believed idle, row 11",
+          fid14 == 11,
+          "expect row 11: mode 2 with 0 W is real idleness, so row 10 needs 0.60 "
+          "from rest; firing_id {} {}".format(fid14, state14))
+
+    c15 = run(temp="23.4", heat_sub="off", solar="0.5", draw=0, prev="solar_mining",
+              auto_heating=False, api_reachable=True, api_error=None, work_mode=0)
+    fid15, state15, _ = fire(c15)
+    d.add("C15", "0 W, healthy poll, mode 0 (heating) -> routing row, blind spot",
+          fid15 == 11,
+          "RECORDED, NOT DESIRED: mode 0 is also avalon_cgminer.py's default when the "
+          "stats parse never ran, so a stats-only timeout is indistinguishable from an "
+          "idle unit here; firing_id {}. Closes with N1 (script health fields).".format(
+              fid15))
 
     code = d.summary()
     print("  DOOR_EXIT={}".format(code))
