@@ -570,6 +570,14 @@ def run_cases(doc):
         s_x = cached()
         eff_x = ha.state("sensor.amber_price_effective")
         ga, gha, bua, xa = (s.get("attributes", {}) for s in (s_g, s_gh, s_bu, s_x))
+        # The sensor is numeric-typed (device_class, state_class, a unit), so a
+        # non-numeric render lands as `unknown` whatever word the template used.
+        # The property after the move is "serves no number", not a spelling.
+        try:
+            float(eff_x["state"])
+            eff_x_numeric = True
+        except (TypeError, ValueError):
+            eff_x_numeric = False
         door("K4d", "held at the garage, unknown across the move",
              "{} / {} / {}".format(s_gh["state"], s_bu["state"], s_x["state"]),
              eff_present and at_garage == 0
@@ -582,19 +590,23 @@ def run_cases(doc):
              and eff_bu["state"] == "0.45"
              and eff_bu.get("attributes", {}).get("source") == "cached"
              and s_x["state"] == "unknown" and xa.get("source_entity") == BEDROOM_PRICE
-             and eff_x["state"] == "unavailable",
+             and not eff_x_numeric,
              "garage 0.45 in force ({} new stops on the move); garage unavailable -> "
              "cache {} tagged {!r}, ts held at {}, effective {} ({!r}); bedroom "
              "unavailable while still on the garage -> cache {} tagged {!r}, effective "
              "{} ({!r}); then the move to the bedroom -> cache {} tagged {!r}, effective "
-             "{} - none of the held 0.45 survives the move. K4 is the other half of the "
-             "pair: the identical 0.45 reads {} when it is tagged with the entity in "
-             "force. Probe sensor present: {}.".format(
+             "{} (source {!r}) - no number served, so none of the held 0.45 survives the "
+             "move. K4c-gate renders the template's text as 'unavailable'; this row "
+             "asserts the entity's state, which is 'unknown' because the sensor is "
+             "numeric-typed. K4 is the other half of the pair: the identical 0.45 reads "
+             "{} when it is tagged with the entity in force. Probe sensor present: "
+             "{}.".format(
                  at_garage, s_gh["state"], gha.get("source_entity"), ts_of(s_gh),
                  eff_gh["state"], eff_gh.get("attributes", {}).get("source"),
                  s_bu["state"], bua.get("source_entity"),
                  eff_bu["state"], eff_bu.get("attributes", {}).get("source"),
                  s_x["state"], xa.get("source_entity"), eff_x["state"],
+                 eff_x.get("attributes", {}).get("source"),
                  s_g["state"], eff_present))
 
         # ---- K4c: a frozen numeric source stops advancing the stamp ----
