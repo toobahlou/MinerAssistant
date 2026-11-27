@@ -689,6 +689,42 @@ def container_doors(pre_rev):
              [(v, s["rc"], s["wire"]) for v, s in starts.items()], one["rc"], hits_one,
              none["rc"], hits_none))
 
+    # ---- D3c: profile absent -- a stop must still reach a house ----------
+    # Chad's round-1 finding: with the profile entity missing or unavailable the
+    # loop ran over nothing, rc stayed 1 and neither house was reached. The
+    # fallback duplicates the unknown row's host pair on purpose: it is the only
+    # place a stop can find a host when the table itself is gone.
+    absent_stop = render_cmd(post_doc["shell_command"]["avalon_off"], {})
+    absent_lcd = render_cmd(post_doc["shell_command"]["avalon_lcd_off"], {})
+    for verb, line in (("avalon_off", absent_stop), ("avalon_lcd_off", absent_lcd)):
+        print("   absent rendered {}: {}".format(verb, line))
+    ha.req("POST", "/api/states/sensor.avalon_site_profile",
+           {"state": "unavailable", "attributes": {}})
+    time.sleep(0.8)
+    gone = ha.state("sensor.avalon_site_profile")
+    one_gone = run_verb("avalon_off", accept=True, refuse="192.168.1.130")
+    none_gone = run_verb("avalon_lcd_off", accept=False)
+    hits_one_gone = re.findall(r"\[(192\.168\.[0-9.]+)\]", one_gone["wire"])
+    hits_none_gone = re.findall(r"\[(192\.168\.[0-9.]+)\]", none_gone["wire"])
+    still_gone = ha.state("sensor.avalon_site_profile")["state"]
+    print("   absent profile state {!r} stop_targets {!r}".format(
+        gone["state"], gone["attributes"].get("stop_targets")))
+    print("   absent avalon_off (garage refuses, bedroom answers): rc {} targets {}".format(
+        one_gone["rc"], hits_one_gone))
+    print("   absent avalon_lcd_off (both refuse): rc {} targets {}".format(
+        none_gone["rc"], hits_none_gone))
+    pair = "192.168.1.130 192.168.22.115"
+    in_both = absent_stop.count(pair) == 1 and absent_lcd.count(pair) == 1
+    door("D3c", "profile absent: both stop verbs still try both houses, exit 0 if one "
+                "answered and non-zero if none did",
+         in_both and gone["state"] == "unavailable" and still_gone == "unavailable"
+         and hits_one_gone == ["192.168.1.130", "192.168.22.115"] and one_gone["rc"] == 0
+         and hits_none_gone == ["192.168.1.130", "192.168.22.115"] and none_gone["rc"] == 1,
+         "fallback rendered in both verbs {}; profile read {!r} then {!r}; stop one-answers "
+         "rc {} targets {}; lcd_off both-refuse rc {} targets {}".format(
+             in_both, gone["state"], still_gone, one_gone["rc"], hits_one_gone,
+             none_gone["rc"], hits_none_gone))
+
     docker("rm", "-f", CONTAINER, check=False)
     docker("volume", "rm", "-f", VOLUME, check=False)
     shutil.rmtree(probe_dir, ignore_errors=True)

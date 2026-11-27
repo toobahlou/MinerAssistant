@@ -459,16 +459,20 @@ shell_command:
   # cannot be started. Stop-class: the profile carries every house worth
   # trying — the site's own when known, both when not — every one is attempted
   # (no early exit) and the command exits 0 if at least one answered, so a stop
-  # still reaches the miner the box is actually next to.
+  # still reaches the miner the box is actually next to. If the profile is
+  # absent entirely (a boot before the entity exists, or a template error) the
+  # two stop verbs fall back to BOTH houses rather than to nothing: on main a
+  # stop always reached the miner, and a stop must never be the command that
+  # silently disappears.
   avalon_on: /bin/bash -c 'h="{{ state_attr('sensor.avalon_site_profile', 'miner_host') or '' }}"; if [ -z "$h" ]; then echo "avalon_on refused - no site host" >&2; exit 3; fi; echo -e "ascset|0,softon,1:$(($(date +%s)+10))\n" | nc -w 3 "$h" 4028'
-  avalon_off: /bin/bash -c 'rc=1; for h in {{ state_attr('sensor.avalon_site_profile', 'stop_targets') or '' }}; do echo -e "ascset|0,softoff,1:$(($(date +%s)+10))\n" | nc -w 3 "$h" 4028 && rc=0; done; exit $rc'
+  avalon_off: /bin/bash -c 'rc=1; for h in {{ state_attr('sensor.avalon_site_profile', 'stop_targets') or '192.168.1.130 192.168.22.115' }}; do echo -e "ascset|0,softoff,1:$(($(date +%s)+10))\n" | nc -w 3 "$h" 4028 && rc=0; done; exit $rc'
   avalon_mining: /bin/bash -c 'h="{{ state_attr('sensor.avalon_site_profile', 'miner_host') or '' }}"; if [ -z "$h" ]; then echo "avalon_mining refused - no site host" >&2; exit 3; fi; echo "ascset|0,workmode,set,1" | nc -w 3 "$h" 4028'
   avalon_night: /bin/bash -c 'h="{{ state_attr('sensor.avalon_site_profile', 'miner_host') or '' }}"; if [ -z "$h" ]; then echo "avalon_night refused - no site host" >&2; exit 3; fi; echo "ascset|0,workmode,set,2" | nc -w 3 "$h" 4028'
   avalon_heating: /bin/bash -c 'h="{{ state_attr('sensor.avalon_site_profile', 'miner_host') or '' }}"; if [ -z "$h" ]; then echo "avalon_heating refused - no site host" >&2; exit 3; fi; echo "ascset|0,workmode,set,0" | nc -w 3 "$h" 4028'
   # v6.11: front LCD control. Value is modularid:state (0:0 off, 0:1 on) — the
   # same colon form softon/softoff use. A bare int ("lcd,0") is rejected with
   # "No value passed to lcd". `ledset` (Nano 3s) is not supported on the Mini.
-  avalon_lcd_off: /bin/bash -c 'rc=1; for h in {{ state_attr('sensor.avalon_site_profile', 'stop_targets') or '' }}; do echo "ascset|0,lcd,0:0" | nc -w 3 "$h" 4028 && rc=0; done; exit $rc'
+  avalon_lcd_off: /bin/bash -c 'rc=1; for h in {{ state_attr('sensor.avalon_site_profile', 'stop_targets') or '192.168.1.130 192.168.22.115' }}; do echo "ascset|0,lcd,0:0" | nc -w 3 "$h" 4028 && rc=0; done; exit $rc'
   avalon_lcd_on: /bin/bash -c 'h="{{ state_attr('sensor.avalon_site_profile', 'miner_host') or '' }}"; if [ -z "$h" ]; then echo "avalon_lcd_on refused - no site host" >&2; exit 3; fi; echo "ascset|0,lcd,0:1" | nc -w 3 "$h" 4028'
   # v6.5: one fetch attempt against CoinGecko + mempool.space. Writes the
   # breakeven cache file. The avalon_daily_breakeven_pull automation wraps
