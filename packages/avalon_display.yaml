@@ -17,6 +17,8 @@
 #                                          binary_sensor heating_conditions_met). Flagged for ruling.
 #   sensor.avalon_display_site             HELD site (garage / bedroom / unknown), made below from a
 #                                          read-only probe of the miner. Nobody sets it by hand.
+#   garage sources (P16): sensor.powerwall_192_168_1_123_{solar,battery,site,load}_power and
+#                                          sensor.envoy_122427013356_current_power_production.
 #
 # How it counts (one tick every 10 s on the wall clock):
 #   energy this tick = miner kW x seconds since the previous tick / 3600, only while power
@@ -33,11 +35,43 @@
 # Attribution (spec section 3.3), by held site:
 #   bedroom  = all grid. Grid is split by renewables %. If renewables % cannot be read, that
 #              energy goes ONLY to Grid unsplit.
-#   garage / unknown = Not attributed. Garage sources arrive with P6 (placeholders below).
+#   garage   = split across the sources measured at the meter (P16, below). Not attributed while
+#              the Powerwall is stale, while the Envoy check disagrees, while the miner is above
+#              the load it is metered with, or when there is no supply to take a share of.
+#   unknown  = Not attributed.
 # Cost, by held site: price_entities maps site -> Amber price entity. Garage = the Haberfield
-#   price, so garage kWh are all costed at grid price (interim until P6). Bedroom has NO price
-#   feed yet (Five Dock is not wired), so bedroom and unknown kWh go to Cost not known. If the
-#   mapped price cannot be read, the energy goes to Cost not known and adds nothing to Cost.
+#   price; bedroom has NO price feed yet (Five Dock is not wired), so bedroom and unknown kWh go to
+#   Cost not known. Only the grid slice of an attributed garage tick is costed (spec 5, 14.20):
+#   solar and battery are 0 c, and every not-attributed kWh goes to Cost not known. If the mapped
+#   price cannot be read, the grid slice goes to Cost not known and adds nothing to Cost.
+#
+# Garage sources (P16). Signs read off the box by Pepe 12:26 27/11
+# (RESEARCH/AVALON_P16_SIGN_TABLE_RAW.txt). Plus = supplying the place:
+#   S solar (Powerwall)   always plus in daylight: 226 rows, min 1.547, max 5.673 kW, none at 0.
+#   B battery (Powerwall) plus = DISCHARGING, minus = charging. charge rose 72.8 -> 97.4 % while
+#                         battery_power sat at -0.4 to -4.5 kW, and at 12:24:46 charge falls 2.24
+#                         points on battery_power +9.6 kW.
+#   G site (Powerwall)    plus = IMPORTING, minus = exporting. Export seen: site_power -11.5 kW at
+#                         12:23 while site_export climbed 0.1 kWh per 30 s. Import was never
+#                         observed all window (max +0.289 kW, site_import never climbed), so the
+#                         plus sign is INFERRED from the export rows and the balance table.
+#   L load (Powerwall)    what the whole place is using; same poll as S, B and G.
+#   E production (Envoy)  the second solar reading. A CHECK on S, never a summand.
+#
+# One garage tick when attributed: pool = S+ + B+ + G+ (plus parts only, after a 0.1 kW deadband
+# on B and G). Miner kW x each source's share of the pool. An export tick (G minus) has no grid
+# share; a charging tick (B minus) has no battery share. The grid slice splits by renewables.
+# Sum check every tick: solar + battery + grid-ren + grid-other + grid-unsplit + not-attributed
+# == kWh to 6 places (tests/avalon-counters/source_sums.py, no HA needed).
+# Cost: the grid slice at the price, solar and battery at 0 c (14.20). Price unreadable: the grid
+# slice goes to Cost not known, and so does every not-attributed kWh.
+#
+# The Envoy check runs on TEN-MINUTE MEANS, never on one tick (Elon's 12:28 ruling): the two
+# meters poll on different clocks (Powerwall 30 s, Envoy 61 s) and solar swings 1-3 kW between
+# polls. Means within the larger of 400 W or 15 % of S's mean = the check passed; further apart =
+# `disagree`, and whole ticks are not attributed until they agree again. When the check cannot run
+# (Envoy stale, or a mean that does not yet cover most of its window) the tick is still attributed
+# on S, and sensor.avalon_display_source_state says which of the two it was.
 # =============================================================================
 
 command_line:
@@ -55,6 +89,36 @@ command_line:
         elif q $B; then echo bedroom; else echo unknown; fi'
       scan_interval: 10
       command_timeout: 9
+
+sensor:
+  # P16. The Envoy check runs on ten-minute means. state_characteristic: mean is the PLAIN
+  # (unweighted) mean of the samples in the window - the same figure Elon's 12:28 numbers came
+  # from (0.093 kW mean gap, worst 0.241 kW, 11 windows of 11).
+  #
+  # age_coverage_ratio (attribute, read off the pinned 2026.11.3 image, statistics/sensor.py) =
+  # (newest sample age - oldest sample age) / max_age, rounded to 2. One sample gives 0, so a mean
+  # taken off a single sample can never reach cover_min: "warming" is measured by coverage, not by
+  # the existence of a number (Elon, 13:17 item 3).
+  #
+  # The statistics sensor samples on every state REPORT, not only on a change
+  # (statistics/sensor.py: async_track_state_report_event), so a flat solar reading still fills
+  # the window and still gives a true mean.
+  - platform: statistics
+    name: "Avalon PW Solar 10m Mean"
+    unique_id: avalon_pw_solar_10m_mean
+    entity_id: sensor.powerwall_192_168_1_123_solar_power
+    state_characteristic: mean
+    precision: 3
+    max_age:
+      minutes: 10
+  - platform: statistics
+    name: "Avalon Envoy Solar 10m Mean"
+    unique_id: avalon_envoy_solar_10m_mean
+    entity_id: sensor.envoy_122427013356_current_power_production
+    state_characteristic: mean
+    precision: 3
+    max_age:
+      minutes: 10
 
 template:
   # The HELD site. Same id as before, so the card and recorder keep working. Each 10 s tick: if
@@ -99,10 +163,31 @@ template:
       power_threshold_w: 100
       # A gap since the previous tick longer than this adds nothing (restart, long stall).
       max_gap_s: 15
-      # ---- PLACEHOLDERS for P6 (Powerwall). Not read in P2: Garage stays Not attributed. ----
-      pw_solar_entity: ""
-      pw_battery_entity: ""
-      pw_grid_entity: ""
+      # ---- P16 settings: garage sources ------------------------------------
+      now_ts: "{{ as_timestamp(trigger.now) }}"
+      # The entities live here and are read nowhere else, except that the freshness test below
+      # names the same four Powerwall entities literally: a template cannot take `last_reported`
+      # off a dynamically named entity.
+      pw_solar_entity: "sensor.powerwall_192_168_1_123_solar_power"
+      pw_battery_entity: "sensor.powerwall_192_168_1_123_battery_power"
+      pw_grid_entity: "sensor.powerwall_192_168_1_123_site_power"
+      pw_load_entity: "sensor.powerwall_192_168_1_123_load_power"
+      envoy_entity: "sensor.envoy_122427013356_current_power_production"
+      pw_mean_entity: "sensor.avalon_pw_solar_10m_mean"
+      envoy_mean_entity: "sensor.avalon_envoy_solar_10m_mean"
+      # B or G inside this either way counts as 0: the Powerwall holds the grid near zero with
+      # about 80 W of jitter and that must not show as a grid slice (Elon 12:28 item 5).
+      deadband_kw: 0.1
+      # Four missed Powerwall polls (one every 30 s) = not answering (Elon 12:28 item 7).
+      stale_s: 120
+      # Miner above the load it is metered with, plus this, means it is not behind that meter.
+      # Smallest cushion seen today was 297 W (Pepe item 6).
+      guard_kw: 0.15
+      # Envoy check band: the larger of 400 W or this share of the Powerwall solar mean.
+      agree_w: 400
+      agree_frac: 0.15
+      # A mean has to cover this share of its ten minutes before the check runs (Elon: start at 80 %).
+      cover_min: 0.8
       # ---- readings this tick ---------------------------------------------
       p_raw: "{{ states('sensor.avalon_power_draw') }}"
       mining: "{{ p_raw | is_number and (p_raw | float(0)) > power_threshold_w }}"
@@ -121,16 +206,75 @@ template:
       ren: "{{ (ren_raw | float(0)) / 100 if ren_ok else 0 }}"
       heat: "{{ is_state('binary_sensor.heating_conditions_met', 'on') }}"
       bedroom: "{{ site == 'bedroom' }}"
+      garage: "{{ site == 'garage' }}"
+      # ---- garage readings this tick (P16) ---------------------------------
+      s_raw: "{{ states(pw_solar_entity) }}"
+      b_raw: "{{ states(pw_battery_entity) }}"
+      g_raw: "{{ states(pw_grid_entity) }}"
+      l_raw: "{{ states(pw_load_entity) }}"
+      e_raw: "{{ states(envoy_entity) }}"
+      pw_ok: "{{ (s_raw | is_number) and (b_raw | is_number) and (g_raw | is_number) and (l_raw | is_number) }}"
+      s_kw: "{{ (s_raw | float(0)) if pw_ok else 0 }}"
+      b_raw_kw: "{{ (b_raw | float(0)) if pw_ok else 0 }}"
+      g_raw_kw: "{{ (g_raw | float(0)) if pw_ok else 0 }}"
+      l_kw: "{{ (l_raw | float(0)) if pw_ok else 0 }}"
+      # deadband, then the plus part only (a minus B charges, a minus G exports: no share)
+      b_dz: "{{ b_raw_kw if ((b_raw_kw | abs) >= deadband_kw) else 0 }}"
+      g_dz: "{{ g_raw_kw if ((g_raw_kw | abs) >= deadband_kw) else 0 }}"
+      s_plus: "{{ [s_kw, 0] | max }}"
+      b_plus: "{{ [b_dz, 0] | max }}"
+      g_plus: "{{ [g_dz, 0] | max }}"
+      pool_kw: "{{ s_plus + b_plus + g_plus }}"
+      # ---- fresh or stale (spec item 2) -------------------------------------
+      # Newest last_reported across the four Powerwall entities. An unchanged reading still moves
+      # last_reported, because HA's state machine refreshes it on a state REPORT (core.py), which is
+      # what the box's 30 s poll is; the P16 door proves that on the throwaway HA before it is used.
+      pw_newest: >-
+        {% if pw_ok %}{{ [states.sensor.powerwall_192_168_1_123_solar_power.last_reported,
+                          states.sensor.powerwall_192_168_1_123_battery_power.last_reported,
+                          states.sensor.powerwall_192_168_1_123_site_power.last_reported,
+                          states.sensor.powerwall_192_168_1_123_load_power.last_reported] | max | as_timestamp }}{% else %}0{% endif %}
+      pw_age_s: "{{ ((now_ts - (pw_newest | float(0))) | round(0)) if pw_ok else 9999 }}"
+      pw_stale: "{{ (not pw_ok) or ((now_ts - (pw_newest | float(0))) > stale_s) }}"
+      env_age_s: >-
+        {% if e_raw | is_number %}{{ ((now_ts - (states.sensor.envoy_122427013356_current_power_production.last_reported | as_timestamp)) | round(0)) }}{% else %}9999{% endif %}
+      env_stale: >-
+        {% if e_raw | is_number %}{{ (now_ts - (states.sensor.envoy_122427013356_current_power_production.last_reported | as_timestamp)) > stale_s }}{% else %}true{% endif %}
+      # ---- the Envoy check: ten-minute means, or it does not run -------------
+      s_mean_raw: "{{ states(pw_mean_entity) }}"
+      e_mean_raw: "{{ states(envoy_mean_entity) }}"
+      cov_s: "{{ state_attr(pw_mean_entity, 'age_coverage_ratio') | float(0) }}"
+      cov_e: "{{ state_attr(envoy_mean_entity, 'age_coverage_ratio') | float(0) }}"
+      means_ok: "{{ (s_mean_raw | is_number) and (e_mean_raw | is_number) and (cov_s >= cover_min) and (cov_e >= cover_min) }}"
+      s_mean: "{{ s_mean_raw | float(0) }}"
+      e_mean: "{{ e_mean_raw | float(0) }}"
+      gap_w: "{{ ((e_mean - s_mean) * 1000) | abs }}"
+      band_w: "{{ [agree_w, ((s_mean | abs) * agree_frac * 1000)] | max }}"
+      envoy_check: "{% if env_stale %}not_run_stale{% elif not means_ok %}not_run_warming{% else %}ran{% endif %}"
+      disagree: "{{ (envoy_check == 'ran') and (gap_w > band_w) }}"
+      # ---- what this tick is, and whether it can be attributed ---------------
+      guard_trip: "{{ mining and (p_kw > (l_kw + guard_kw)) }}"
+      attributed: "{{ garage and (not pw_stale) and (not disagree) and (not guard_trip) and (pool_kw > 0) }}"
+      sh_s: "{{ (s_plus / pool_kw) if attributed else 0 }}"
+      sh_b: "{{ (b_plus / pool_kw) if attributed else 0 }}"
+      sh_g: "{{ (g_plus / pool_kw) if attributed else 0 }}"
+      solar_kw: "{{ p_kw * sh_s }}"
+      battery_kw: "{{ p_kw * sh_b }}"
+      grid_kw: "{{ p_kw * sh_g }}"
       # ---- rates in kW (or kW x c/kWh = c per hour) ---------------------------
       r_kwh: "{{ p_kw }}"
       r_hours: "{{ 1 if mining else 0 }}"
       r_heat: "{{ p_kw if heat else 0 }}"
-      r_ren: "{{ p_kw * ren if bedroom and ren_ok else 0 }}"
-      r_other: "{{ p_kw * (1 - ren) if bedroom and ren_ok else 0 }}"
-      r_unsplit: "{{ p_kw if bedroom and not ren_ok else 0 }}"
-      r_unattr: "{{ p_kw if not bedroom else 0 }}"
-      r_cost: "{{ p_kw * price_c if price_ok else 0 }}"
-      r_cost_unknown: "{{ p_kw if not price_ok else 0 }}"
+      r_solar: "{{ solar_kw }}"
+      r_battery: "{{ battery_kw }}"
+      r_ren: "{{ (p_kw * ren) if (bedroom and ren_ok) else ((grid_kw * ren) if (attributed and ren_ok) else 0) }}"
+      r_other: "{{ (p_kw * (1 - ren)) if (bedroom and ren_ok) else ((grid_kw * (1 - ren)) if (attributed and ren_ok) else 0) }}"
+      r_unsplit: "{{ p_kw if (bedroom and not ren_ok) else ((grid_kw) if (attributed and not ren_ok) else 0) }}"
+      r_unattr: "{{ p_kw if not (bedroom or attributed) else 0 }}"
+      # Cost: the grid slice at the price, solar and battery at 0 c. Not attributed: nothing is
+      # costed and those kWh go to Cost not known.
+      r_cost: "{{ ((p_kw if bedroom else grid_kw) * price_c) if (price_ok and (bedroom or attributed)) else 0 }}"
+      r_cost_unknown: "{{ p_kw if not (bedroom or attributed) else ((p_kw if bedroom else grid_kw) if not price_ok else 0) }}"
     sensor:
       - name: "Avalon Display kWh"
         unique_id: avalon_display_kwh
@@ -170,11 +314,12 @@ template:
         unit_of_measurement: "kWh"
         device_class: energy
         state_class: total_increasing
-        # P6: the Powerwall read fills this in. Until then it stays 0 and the energy is Not attributed.
+        # P16: the Powerwall solar share of the miner. 0 while garage is not attributed, and 0 in
+        # the bedroom (all grid there, as P2).
         state: >-
           {% set dt = as_timestamp(trigger.now) - (this.attributes.last_ts | default(0) | float(0)) %}
           {% set dt_h = dt / 3600 if 0 < dt <= max_gap_s else 0 %}
-          {{ ((this.state | float(0)) + dt_h * 0) | round(6) }}
+          {{ ((this.state | float(0)) + dt_h * r_solar) | round(6) }}
         attributes:
           last_ts: "{{ as_timestamp(trigger.now) }}"
       - name: "Avalon Display Battery kWh"
@@ -182,11 +327,11 @@ template:
         unit_of_measurement: "kWh"
         device_class: energy
         state_class: total_increasing
-        # P6: the Powerwall read fills this in. Until then it stays 0 and the energy is Not attributed.
+        # P16: the battery's share while it is discharging. 0 while charging (a minus B has no share).
         state: >-
           {% set dt = as_timestamp(trigger.now) - (this.attributes.last_ts | default(0) | float(0)) %}
           {% set dt_h = dt / 3600 if 0 < dt <= max_gap_s else 0 %}
-          {{ ((this.state | float(0)) + dt_h * 0) | round(6) }}
+          {{ ((this.state | float(0)) + dt_h * r_battery) | round(6) }}
         attributes:
           last_ts: "{{ as_timestamp(trigger.now) }}"
       - name: "Avalon Display Grid Ren kWh"
@@ -254,3 +399,33 @@ template:
           {{ ((this.state | float(0)) + dt_h * r_cost_unknown) | round(6) }}
         attributes:
           last_ts: "{{ as_timestamp(trigger.now) }}"
+      # P16 (spec item 7 as amended 12:28, plus Elon 13:17 item 2): why the card says "not measured",
+      # without a log dive. One recorder line (docs/avalon_display_recorder_lines.yaml).
+      # Precedence: not_garage > powerwall_stale > disagree > ok. The balance is NOT a state any
+      # more (12:28 item 4): it is recorded here as an attribute for the two-week log.
+      # Attributes on a template sensor are strings on this HA version (template/template_entity.py
+      # renders them with parse_result=False), so "no value" is an EMPTY STRING, never a number.
+      - name: "Avalon Display Source State"
+        unique_id: avalon_display_source_state
+        icon: mdi:transmission-tower
+        state: "{% if not garage %}not_garage{% elif pw_stale %}powerwall_stale{% elif disagree %}disagree{% else %}ok{% endif %}"
+        attributes:
+          site: "{{ site }}"
+          attributed: "{{ attributed }}"
+          guard: "{% if not mining %}not_mining{% elif guard_trip %}miner_above_load{% elif pool_kw <= 0 %}no_supply{% else %}passed{% endif %}"
+          envoy_check: "{{ envoy_check }}"
+          # balance in W: S + B + G - L, recorded raw (no deadband), never blocks a tick
+          balance_w: "{{ ((s_kw + b_raw_kw + g_raw_kw - l_kw) * 1000) | round(0) if pw_ok else '' }}"
+          # means are published only when the check actually ran (Elon 13:17 item 2)
+          solar_mean_kw: "{{ s_mean if envoy_check == 'ran' else '' }}"
+          envoy_mean_kw: "{{ e_mean if envoy_check == 'ran' else '' }}"
+          gap_w: "{{ (gap_w | round(0)) if envoy_check == 'ran' else '' }}"
+          band_w: "{{ (band_w | round(0)) if envoy_check == 'ran' else '' }}"
+          solar_cover: "{{ cov_s }}"
+          envoy_cover: "{{ cov_e }}"
+          powerwall_age_s: "{{ pw_age_s }}"
+          envoy_age_s: "{{ env_age_s }}"
+          pool_kw: "{{ (pool_kw | round(3)) if attributed else '' }}"
+          share_solar: "{{ (sh_s | round(4)) if attributed else '' }}"
+          share_battery: "{{ (sh_b | round(4)) if attributed else '' }}"
+          share_grid: "{{ (sh_g | round(4)) if attributed else '' }}"

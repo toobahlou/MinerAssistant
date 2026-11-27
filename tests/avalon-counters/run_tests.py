@@ -34,11 +34,32 @@ def sh(args, check=True, input=None):
     return r.stdout
 
 
+def sh_rc(args, input=None):
+    """Run a command and keep the return code: (rc, stdout, stderr), never raising.
+
+    Only for questions whose answer must distinguish "the answer was empty" from "nothing
+    answered". A re-list read through sh(check=False) returns '' for both an empty list and a
+    dead engine, so any check built on stdout alone passes when docker is not there to testify.
+    """
+    r = subprocess.run(args, capture_output=True, text=True, input=input)
+    return r.returncode, r.stdout, r.stderr
+
+
 # ------------------------------------------------------------------ config + container
-def build_config(probe_live=False):
+def cut_probe(src):
+    """The one transformation build_config applies to the shipped package when the probe is not live.
+
+    source_door.py's hash bar needs the same text to compare against, so the cut lives here and nowhere
+    else: a bar that hashes the SHIPPED file against a container running the CUT file can never pass."""
+    return re.sub(r"(?m)^command_line:\r?\n(?:[ \t].*\r?\n|\r?\n)*", "", src)
+
+
+def build_config(probe_live=False, sources=False):
     """probe_live=False (the eight-plus-two window tests): the package copy has its command_line probe block cut out and
     a stand-in raw-site sensor takes its place, so the harness can force the held site. probe_live=True (site_door.py):
-    the shipped package goes in byte for byte and the probe runs against real stand-in servers."""
+    the shipped package goes in byte for byte and the probe runs against real stand-in servers.
+    sources=True (source_door.py) adds stand-ins for the four Powerwall sensors and the Envoy: the window tests run
+    without them on purpose, so their garage cases prove the not-attributed path deterministically."""
     d = os.path.join(WORK, "config")
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(os.path.join(d, "packages"))
@@ -56,14 +77,24 @@ def build_config(probe_live=False):
     shutil.copy(os.path.join(HERE, "config", "standins.yaml"), os.path.join(d, "packages", "standins.yaml"))
     if not probe_live:
         shutil.copy(os.path.join(HERE, "config", "standins_site.yaml"), os.path.join(d, "packages", "standins_site.yaml"))
+    if sources:
+        shutil.copy(os.path.join(HERE, "config", "standins_sources.yaml"), os.path.join(d, "packages", "standins_sources.yaml"))
     pkg = os.path.join(REPO, "packages", "avalon_display.yaml")
     if os.path.exists(pkg):
         if probe_live:
             shutil.copy(pkg, os.path.join(d, "packages", "avalon_display.yaml"))
         else:
             src = open(pkg, "rb").read().decode()
-            cut = re.sub(r"(?m)^command_line:\r?\n.*?(?=^template:)", "", src, flags=re.S)
-            assert cut != src and "command_line" not in re.sub(r"(?m)^\s*#.*$", "", cut), "probe block not cut cleanly"
+            # Cut the PROBE BLOCK only: the command_line line plus the indented/blank lines after it, stopping at
+            # the next top-level key. A cut to the next `^template:` also ate the statistics `sensor:` block that sits
+            # between the probe and `template:` after P15+P16, so the two means never existed in the test config and
+            # the Envoy check could never run.
+            cut = cut_probe(src)
+            bare = re.sub(r"(?m)^\s*#.*$", "", cut)
+            assert cut != src and "command_line" not in bare, "probe block not cut cleanly"
+            assert "sensor.avalon_display_site_raw" in bare, "the cut took the held-site template's raw input with it"
+            for eid in ("avalon_pw_solar_10m_mean", "avalon_envoy_solar_10m_mean"):
+                assert eid in bare, "the cut took the statistics sensor %s with it" % eid
             open(os.path.join(d, "packages", "avalon_display.yaml"), "wb").write(cut.encode())
     for f in ("customize.yaml",):
         open(os.path.join(d, f), "w").close()
@@ -198,10 +229,30 @@ def read_counters():
 
 
 def sleep_to_grid(offset=3.0):
+    """Sleep to the tick boundary at `now`, plus the margin.
+
+    This is the WRITE alignment: a value written just past a render is picked up by the next one
+    on its own, and run_window_test's later call lands exactly one window after the write, so a
+    60 s window stays 60 s. It is NOT safe before a READ (see sleep_past).
+    """
     now = time.time()
     t = (now // TICK) * TICK + offset
     if t < now + 0.5:
         t += TICK
+    time.sleep(max(0, t - now))
+    return t
+
+
+def sleep_past(offset=3.0):
+    """Sleep past the FIRST tick boundary strictly after now, plus the margin. Use before a READ.
+
+    sleep_to_grid targets the boundary that has already rendered when now is 0.5-2.5 s past it:
+    up() forced site=garage at 15:18:20.5, it returned 15:18:23, and W1 read the tick rendered at
+    :20, before the write (run 3, 27/11: not_garage 2 s after up). Any tick at or before `now`
+    cannot carry a write made at `now`, so a read that must see the write waits for the next one.
+    """
+    now = time.time()
+    t = ((now // TICK) + 1) * TICK + offset
     time.sleep(max(0, t - now))
     return t
 
@@ -322,7 +373,8 @@ def card_ids(results):
         good = s is not None and s["state"] not in ("unavailable",)
         ok &= good
         print("   %-40s %s" % (prefix + n, "exists" if good else "MISSING"))
-    live = sorted(e["entity_id"] for e in api("GET", "states") if e["entity_id"].startswith(prefix) and not e["entity_id"].endswith(("_site", "_site_raw")))
+    live = sorted(e["entity_id"] for e in api("GET", "states") if e["entity_id"].startswith(prefix)
+                  and not e["entity_id"].endswith(("_site", "_site_raw", "_source_state")))
     same = live == sorted(prefix + n for n in ids)
     print("   package makes exactly the card's list: %s (%d live ids)" % ("yes" if same else "NO: " + str(live), len(live)))
     results.append(("card ids", ok and same))
