@@ -14,4 +14,3 @@
       - sensor.avalon_display_cost_cents
       - sensor.avalon_display_cost_unknown_kwh
       - sensor.avalon_display_site
-      - input_select.avalon_miner_site

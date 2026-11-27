@@ -15,7 +15,8 @@
 #                                          it also needs the heating window, the price cap and
 #                                          fresh data (see packages/avalon_solar_mining.yaml,
 #                                          binary_sensor heating_conditions_met). Flagged for ruling.
-#   input_select.avalon_miner_site         set by hand: Not set / Bedroom / Garage.
+#   sensor.avalon_display_site             HELD site (garage / bedroom / unknown), made below from a
+#                                          read-only probe of the miner. Nobody sets it by hand.
 #
 # How it counts (one tick every 10 s on the wall clock):
 #   energy this tick = miner kW x seconds since the previous tick / 3600, only while power
@@ -24,33 +25,67 @@
 #   counted in full, so a restart that returns inside it is billed. Nothing is ever added twice.
 #   Totals are restored by HA on restart.
 #
-# Attribution (spec section 3.3):
-#   Bedroom  = all grid. Grid is split by renewables %. If renewables % cannot be read, that
-#              energy goes ONLY to Grid unsplit. If the price cannot be read, that energy goes
-#              to Cost not known and adds nothing to Cost.
-#   Garage / Not set = Not attributed (and Cost not known: the price is not for a known site).
-#              Garage sources arrive with P6 (placeholders below).
+# Where the miner is: the network decides (Todd, 27/11). The probe below asks the miner's own
+# cgminer API for `version` (read-only, port 4028) at each address. It answers on 192.168.1.x =
+# garage, on 192.168.22.x = bedroom, on neither or on both = unknown. A new answer must stand for
+# hold_s (5 minutes) before the held site takes it. First boot is unknown. No default, no selector.
+#
+# Attribution (spec section 3.3), by held site:
+#   bedroom  = all grid. Grid is split by renewables %. If renewables % cannot be read, that
+#              energy goes ONLY to Grid unsplit.
+#   garage / unknown = Not attributed. Garage sources arrive with P6 (placeholders below).
+# Cost, by held site: price_entities maps site -> Amber price entity. Garage = the Haberfield
+#   price, so garage kWh are all costed at grid price (interim until P6). Bedroom has NO price
+#   feed yet (Five Dock is not wired), so bedroom and unknown kWh go to Cost not known. If the
+#   mapped price cannot be read, the energy goes to Cost not known and adds nothing to Cost.
 # =============================================================================
 
-input_select:
-  # DISPLAY-ONLY. Tells the card where the miner is. It does NOT change where HA looks for the miner.
-  avalon_miner_site:
-    name: "Avalon miner is at (display only)"
-    icon: mdi:map-marker
-    options:
-      - "Not set"
-      - "Bedroom"
-      - "Garage"
-    # no initial: key, so the choice survives a restart
+command_line:
+  # DISPLAY-ONLY, READ-ONLY. The miner's addresses live here and nowhere else in this package:
+  # G = garage (office LAN), B = bedroom (home LAN). The only word ever sent is `version`.
+  # Each unanswered address costs 2 s, so a run is 4 s at worst, inside the 10 s poll.
+  - sensor:
+      name: "Avalon Display Site Raw"
+      unique_id: avalon_display_site_raw
+      icon: mdi:radar
+      command: >-
+        /bin/bash -c 'G=192.168.1.130; B=192.168.22.115;
+        q() { echo version | nc -w 2 "$1" 4028 2>/dev/null | grep -q STATUS; };
+        if q $G; then if q $B; then echo unknown; else echo garage; fi;
+        elif q $B; then echo bedroom; else echo unknown; fi'
+      scan_interval: 10
+      command_timeout: 9
 
 template:
-  # DISPLAY-ONLY mirror of the toggle above, for the card and the recorder.
-  - sensor:
+  # The HELD site. Same id as before, so the card and recorder keep working. Each 10 s tick: if
+  # the probe agrees with the held site nothing is pending. If it differs, the new value starts a
+  # clock, and only a value that has stood for hold_s is taken. A different value restarts the clock.
+  # HA restores state and attributes on restart, so the held site survives one.
+  - triggers:
+      - trigger: time_pattern
+        seconds: "/10"
+    variables:
+      hold_s: 300
+      raw_in: "{{ states('sensor.avalon_display_site_raw') }}"
+      raw_site: "{{ raw_in if raw_in in ['garage', 'bedroom'] else 'unknown' }}"
+      now_ts: "{{ as_timestamp(trigger.now) }}"
+    sensor:
+      # `this` is not visible in variables, so state and attributes each read it. Same four lines in both.
       - name: "Avalon Display Site"
         unique_id: avalon_display_site
         icon: mdi:map-marker
         state: >-
-          {{ {'Bedroom': 'bedroom', 'Garage': 'garage'}.get(states('input_select.avalon_miner_site'), 'unknown') }}
+          {% set held = this.state if this.state in ['garage', 'bedroom', 'unknown'] else 'unknown' %}
+          {% set since = this.attributes.pending_since | default(0) | float(0) %}
+          {% set waiting = raw_site != held and (this.attributes.pending | default('')) == raw_site %}
+          {{ raw_site if waiting and (now_ts - since) >= hold_s else held }}
+        attributes:
+          pending: "{{ raw_site }}"
+          pending_since: >-
+            {% set held = this.state if this.state in ['garage', 'bedroom', 'unknown'] else 'unknown' %}
+            {% set since = this.attributes.pending_since | default(0) | float(0) %}
+            {% set waiting = raw_site != held and (this.attributes.pending | default('')) == raw_site %}
+            {{ since if waiting and (now_ts - since) < hold_s else now_ts }}
 
   # The counters.
   - triggers:
@@ -72,14 +107,20 @@ template:
       p_raw: "{{ states('sensor.avalon_power_draw') }}"
       mining: "{{ p_raw | is_number and (p_raw | float(0)) > power_threshold_w }}"
       p_kw: "{{ (p_raw | float(0)) / 1000 if mining else 0 }}"
-      price_raw: "{{ states('sensor.amber_haberfield_general_price') }}"
+      # the HELD site, read before the price lookup below needs it
+      site: "{{ states('sensor.avalon_display_site') }}"
+      price_entities:
+        garage: sensor.amber_haberfield_general_price
+        bedroom: ""
+      price_entity: "{{ price_entities.get(site, '') }}"
+      price_raw: "{{ states(price_entity) if price_entity else 'unknown' }}"
       price_ok: "{{ price_raw | is_number }}"
       price_c: "{{ (price_raw | float(0)) * 100 if price_ok else 0 }}"
       ren_raw: "{{ states('sensor.amber_haberfield_renewables') }}"
       ren_ok: "{{ ren_raw | is_number and 0 <= (ren_raw | float(0)) <= 100 }}"
       ren: "{{ (ren_raw | float(0)) / 100 if ren_ok else 0 }}"
       heat: "{{ is_state('binary_sensor.heating_conditions_met', 'on') }}"
-      bedroom: "{{ is_state('input_select.avalon_miner_site', 'Bedroom') }}"
+      bedroom: "{{ site == 'bedroom' }}"
       # ---- rates in kW (or kW x c/kWh = c per hour) ---------------------------
       r_kwh: "{{ p_kw }}"
       r_hours: "{{ 1 if mining else 0 }}"
@@ -88,8 +129,8 @@ template:
       r_other: "{{ p_kw * (1 - ren) if bedroom and ren_ok else 0 }}"
       r_unsplit: "{{ p_kw if bedroom and not ren_ok else 0 }}"
       r_unattr: "{{ p_kw if not bedroom else 0 }}"
-      r_cost: "{{ p_kw * price_c if bedroom and price_ok else 0 }}"
-      r_cost_unknown: "{{ p_kw if not (bedroom and price_ok) else 0 }}"
+      r_cost: "{{ p_kw * price_c if price_ok else 0 }}"
+      r_cost_unknown: "{{ p_kw if not price_ok else 0 }}"
     sensor:
       - name: "Avalon Display kWh"
         unique_id: avalon_display_kwh

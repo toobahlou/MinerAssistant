@@ -1,0 +1,12 @@
+# TEST ONLY. Stands in for the package's command_line site probe in the window tests (run_tests.py).
+# Not loaded by site_door.py, which runs the real probe against real stand-in servers.
+input_select:
+  test_site:
+    name: test raw site
+    options: [garage, bedroom, unknown]
+    initial: bedroom
+template:
+  - sensor:
+      - name: "Avalon Display Site Raw"
+        unique_id: avalon_display_site_raw
+        state: "{{ states('input_select.test_site') }}"
