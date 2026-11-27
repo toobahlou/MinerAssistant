@@ -281,7 +281,7 @@ def window(label, per_hour):
                "solar+battery+ren+other+unsplit+unattributed %.9f  kwh %.9f  residual %.1e" % (s6, d["kwh"], resid))
 
 
-def expect_attrs(label, want):
+def expect_attrs(label, want, row=None):
     ok = True
     for k, v in want.items():
         got = attr(STATE, k)
@@ -297,7 +297,7 @@ def expect_attrs(label, want):
             good = got == v or num(got) == v
         ok &= good
         say("   attr %-14s expected %-12s actual %-12s %s" % (k, v, repr(got), "ok" if good else "FAIL"))
-    record(label + " attributes", ok)
+    record(row or (label + " attributes"), ok)
 
 
 def restart_leg():
@@ -367,7 +367,10 @@ def run():
     set_profile("sunny")
     if wait_state("ok", timeout=420) and wait_gap(leg["W3"]["attrs"]["gap_w"], timeout=900):
         window("W3 agreed", leg["W3"]["per_hour"])
-        expect_attrs("W3", leg["W3"]["attrs"])
+        # A convergence bound, not a measurement: wait_gap() above already held gap_w to this same
+        # pin for up to 900 s, so the row can only fail on band_w or the shares. Labelled as such so
+        # the SUMMARY does not read as an independent read of the gap.
+        expect_attrs("W3", leg["W3"]["attrs"], row="W3 gap_w converges to pin within 900 s")
 
     # W4: battery charging with a real import
     set_profile("import")

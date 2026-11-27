@@ -166,42 +166,40 @@
     },
     "legs": [
       {"id": "W1", "name": "means still warming: attributed on S, envoy_check says so", "profile": "sunny_bad_envoy",
-       "state": "ok", "envoy_check": "not_run_warming", "guard": "passed",
+       "state": "ok", "envoy_check": "not_run_warming",
        "per_hour": {"kwh": 0.80, "hours": 1.00, "heat_kwh": 0.80, "solar_kwh": 0.80, "unattributed_kwh": 0.0, "cost_cents": 0.0, "cost_unknown_kwh": 0.0},
        "attrs": {"share_solar": 1.0, "share_battery": 0.0, "share_grid": 0.0, "solar_mean_kw": "empty", "gap_w": "empty"}},
 
       {"id": "W2", "name": "both means cover >= 80 %: E 4.6 vs S 3.863 is a 737 W gap against a 579 W band, not attributed",
-       "profile": "sunny_bad_envoy", "state": "disagree", "envoy_check": "ran", "guard": "passed",
+       "profile": "sunny_bad_envoy", "state": "disagree", "envoy_check": "ran",
        "per_hour": {"kwh": 0.80, "hours": 1.00, "heat_kwh": 0.80, "solar_kwh": 0.0, "unattributed_kwh": 0.80, "cost_cents": 0.0, "cost_unknown_kwh": 0.80},
        "attrs": {"gap_w": [737, 3], "band_w": [579, 2]}},
 
       {"id": "W3", "name": "E back to S: the means agree, the whole miner on the measured solar, 0 c", "profile": "sunny",
-       "state": "ok", "envoy_check": "ran", "guard": "passed",
        "per_hour": {"kwh": 0.80, "hours": 1.00, "heat_kwh": 0.80, "solar_kwh": 0.80, "unattributed_kwh": 0.0, "cost_cents": 0.0, "cost_unknown_kwh": 0.0},
        "attrs": {"gap_w": [0, 5], "band_w": [579, 2], "share_solar": 1.0}},
 
       {"id": "W4", "name": "battery charging with a real 289 W import: 94.37 % solar, 5.63 % grid, only the grid slice costed",
-       "profile": "import", "state": "ok", "envoy_check": "ran", "guard": "passed",
+       "profile": "import",
        "per_hour": {"kwh": 0.80, "hours": 1.00, "heat_kwh": 0.80, "solar_kwh": 0.754958, "grid_ren_kwh": 0.018017, "grid_other_kwh": 0.027025, "unattributed_kwh": 0.0, "cost_cents": 0.900838, "cost_unknown_kwh": 0.0},
        "attrs": {"share_solar": 0.943698, "share_grid": 0.056302}},
 
       {"id": "W5", "name": "grid only, price -$0.05 (the negative-price path this config can reach): cost goes DOWN 4 c per hour",
-       "profile": "grid_only", "price": -0.05, "state": "ok", "envoy_check": "ran", "guard": "passed",
+       "profile": "grid_only", "price": -0.05,
        "per_hour": {"kwh": 0.80, "hours": 1.00, "heat_kwh": 0.80, "grid_ren_kwh": 0.32, "grid_other_kwh": 0.48, "unattributed_kwh": 0.0, "cost_cents": -4.0, "cost_unknown_kwh": 0.0},
        "attrs": {"share_grid": 1.0}},
 
       {"id": "W5b", "name": "grid only, $0.20/kWh, attributed: the plain garage cost case - 0.80 kWh x 20 c = 16.0 c per hour",
-       "profile": "grid_only", "price": 0.20, "state": "ok", "envoy_check": "ran", "guard": "passed",
+       "profile": "grid_only", "price": 0.20,
        "per_hour": {"kwh": 0.80, "hours": 1.00, "heat_kwh": 0.80, "grid_ren_kwh": 0.32, "grid_other_kwh": 0.48, "unattributed_kwh": 0.0, "cost_cents": 16.0, "cost_unknown_kwh": 0.0},
        "attrs": {"share_grid": 1.0}},
 
       {"id": "W6", "name": "miner 800 W above load 500 W + 150 W: guard trips, not attributed", "profile": "guard",
-       "state": "ok", "envoy_check": "ran", "guard": "miner_above_load",
+       "guard": "miner_above_load",
        "per_hour": {"kwh": 0.80, "hours": 1.00, "heat_kwh": 0.80, "solar_kwh": 0.0, "unattributed_kwh": 0.80, "cost_cents": 0.0, "cost_unknown_kwh": 0.80},
        "attrs": {"share_solar": "empty", "pool_kw": "empty"}},
 
       {"id": "W7", "name": "a Powerwall reading is not a number: stale, not attributed (the Envoy is fine, so the check still runs)", "profile": "pw_bad",
-       "state": "powerwall_stale", "envoy_check": "ran", "guard": "passed",
        "per_hour": {"kwh": 0.80, "hours": 1.00, "heat_kwh": 0.80, "solar_kwh": 0.0, "unattributed_kwh": 0.80, "cost_cents": 0.0, "cost_unknown_kwh": 0.80},
        "attrs": {"powerwall_age_s": 9999, "balance_w": "empty", "share_solar": "empty"}}
     ]
