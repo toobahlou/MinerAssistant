@@ -272,8 +272,8 @@
 #   and a 90-second Amber blip = a cold room.
 #
 #   Same fix pattern as v6.3:
-#     sensor.amber_price_cached     — last good general_price from the site's price
-#                                      entity, with last_good_ts. Survives HA restart.
+#     sensor.amber_price_cached     — last good price from the site's price entity,
+#                                      with last_good_ts. Not carried across a restart.
 #     sensor.amber_price_effective  — live or cached (up to 15 min). Exposes
 #                                      is_stale, source, cache_age_s.
 #
