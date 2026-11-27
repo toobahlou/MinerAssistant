@@ -63,7 +63,6 @@ recorder:
       - sensor.avalon_display_cost_cents
       - sensor.avalon_display_cost_unknown_kwh
       - sensor.avalon_display_site
-      - input_select.avalon_miner_site
       # --- P12: Powerwall (16, every enabled entity) ---
       - sensor.powerwall_192_168_1_123_site_power
       - sensor.powerwall_192_168_1_123_battery_power
