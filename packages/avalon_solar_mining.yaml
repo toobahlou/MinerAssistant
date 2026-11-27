@@ -1663,10 +1663,12 @@ automation:
         data:
           name: "Avalon Miner"
           message: >-
+            {% set pe = state_attr('sensor.avalon_site_profile', 'price_entity') or '' -%}
+            {% set pv = states(pe) | float(none) if pe else none -%}
             Mining started ({{ states('sensor.mining_target_mode') }} mode).
             State={{ states('sensor.mining_state') }},
             Solar={{ states('sensor.solar_power_3min_average') }}kW,
-            Price=${{ states('sensor.amber_haberfield_general_price') }}/kWh,
+            Price={{ ('$' ~ states(pe) ~ '/kWh') if pv is not none else 'not known' }},
             Breakeven={{ states('sensor.mining_breakeven') }}c/kWh,
             Night BE={{ states('sensor.mining_breakeven_night') }}c/kWh
 
@@ -1687,9 +1689,11 @@ automation:
         data:
           name: "Avalon Miner"
           message: >-
+            {% set pe = state_attr('sensor.avalon_site_profile', 'price_entity') or '' -%}
+            {% set pv = states(pe) | float(none) if pe else none -%}
             Mining stopped.
             Solar={{ states('sensor.solar_power_3min_average') }}kW,
-            Price=${{ states('sensor.amber_haberfield_general_price') }}/kWh
+            Price={{ ('$' ~ states(pe) ~ '/kWh') if pv is not none else 'not known' }}
 
   # === MODE SWITCH (mining ↔ night while running) ===
   # When target mode changes and miner is already on, switch mode.
@@ -1725,9 +1729,11 @@ automation:
         data:
           name: "Avalon Miner"
           message: >-
+            {% set pe = state_attr('sensor.avalon_site_profile', 'price_entity') or '' -%}
+            {% set pv = states(pe) | float(none) if pe else none -%}
             Mode switched to {{ states('sensor.mining_target_mode') }}.
             State={{ states('sensor.mining_state') }},
-            Price=${{ states('sensor.amber_haberfield_general_price') }}/kWh
+            Price={{ ('$' ~ states(pe) ~ '/kWh') if pv is not none else 'not known' }}
 
   # === DISPLAY (LCD) CONTROL ===
   # Two automations work together:
@@ -1818,9 +1824,11 @@ automation:
         data:
           name: "Avalon Miner"
           message: >-
+            {% set pe = state_attr('sensor.avalon_site_profile', 'price_entity') or '' -%}
+            {% set pv = states(pe) | float(none) if pe else none -%}
             Manual boost — immediate power-on (bypassed 5-min confirm).
             State={{ states('sensor.mining_state') }},
-            Price=${{ states('sensor.amber_haberfield_general_price') }}/kWh
+            Price={{ ('$' ~ states(pe) ~ '/kWh') if pv is not none else 'not known' }}
 
   # === EMERGENCY SHUTDOWN ===
   - id: avalon_emergency_shutdown
@@ -1839,8 +1847,11 @@ automation:
         data:
           name: "Avalon Miner"
           message: >-
-            EMERGENCY SHUTDOWN — Price=${{ states('sensor.amber_haberfield_general_price') }}/kWh,
-            Spike={{ states('binary_sensor.amber_haberfield_price_spike') }}
+            {% set pe = state_attr('sensor.avalon_site_profile', 'price_entity') or '' -%}
+            {% set pv = states(pe) | float(none) if pe else none -%}
+            {% set se = state_attr('sensor.avalon_site_profile', 'spike_entity') or '' -%}
+            EMERGENCY SHUTDOWN — site price={{ ('$' ~ states(pe) ~ '/kWh') if pv is not none else 'not known' }},
+            site spike={{ states(se) if (se and states(se) not in ['unavailable','unknown','none','']) else 'not known' }}
 
   # === MASTER TOGGLE OFF ===
   - id: avalon_master_off
@@ -1904,9 +1915,11 @@ automation:
         data:
           name: "Avalon Miner"
           message: >-
+            {% set pe = state_attr('sensor.avalon_site_profile', 'price_entity') or '' -%}
+            {% set pv = states(pe) | float(none) if pe else none -%}
             WATCHDOG SHUTDOWN — Conditions OFF but miner drawing
             {{ states('sensor.avalon_power_draw') }}W.
-            Price=${{ states('sensor.amber_haberfield_general_price') }}/kWh,
+            Price={{ ('$' ~ states(pe) ~ '/kWh') if pv is not none else 'not known' }},
             Solar={{ states('sensor.solar_power_3min_average') }}kW,
             BE={{ states('sensor.mining_breakeven') }}c/kWh,
             Night BE={{ states('sensor.mining_breakeven_night') }}c/kWh
@@ -1966,8 +1979,10 @@ automation:
         data:
           name: "Avalon Miner"
           message: >-
+            {% set pe = state_attr('sensor.avalon_site_profile', 'price_entity') or '' -%}
+            {% set pv = states(pe) | float(none) if pe else none -%}
             LOSS PREVENTION — Mining at a loss! Power={{ states('sensor.avalon_power_draw') }}W,
-            Price={{ (states('sensor.amber_haberfield_general_price') | float(0) * 100) | round(1) }}c/kWh,
+            Price={{ (((pv * 100) | round(1)) ~ 'c/kWh') if pv is not none else 'not known' }},
             Night BE={{ states('sensor.mining_breakeven_night') }}c/kWh,
             Solar={{ states('sensor.solar_power_3min_average') }}kW,
             Conditions={{ states('binary_sensor.mining_conditions_met') }}
@@ -1992,8 +2007,10 @@ automation:
         data:
           name: "Avalon Miner"
           message: >-
+            {% set pe = state_attr('sensor.avalon_site_profile', 'price_entity') or '' -%}
+            {% set pv = states(pe) | float(none) if pe else none -%}
             STARTUP CHECK — Conditions OFF, sent stop command.
-            Price=${{ states('sensor.amber_haberfield_general_price') }}/kWh,
+            Price={{ ('$' ~ states(pe) ~ '/kWh') if pv is not none else 'not known' }},
             Solar={{ states('sensor.solar_power_3min_average') }}kW
 
   # =========================================================================
@@ -2132,11 +2149,13 @@ automation:
         data:
           title: "Avalon Miner: Manual Intervention Needed"
           message: >-
+            {% set pe = state_attr('sensor.avalon_site_profile', 'price_entity') or '' -%}
+            {% set pv = states(pe) | float(none) if pe else none -%}
             3 restart attempts failed. Miner not hashing despite conditions met.
             API reachable: {{ state_attr('sensor.avalon_miner_stats', 'api_reachable') }}.
             Power: {{ states('sensor.avalon_power_draw') }}W.
             State: {{ states('sensor.mining_state') }}.
-            Price: {{ (states('sensor.amber_haberfield_general_price') | float(0) * 100) | round(1) }}c/kWh.
+            Price: {{ (((pv * 100) | round(1)) ~ 'c/kWh') if pv is not none else 'not known' }}.
             Solar: {{ states('sensor.solar_power_3min_average') }}kW.
       - service: logbook.log
         data:
