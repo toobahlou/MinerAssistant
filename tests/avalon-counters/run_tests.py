@@ -218,10 +218,30 @@ def read_counters():
 
 
 def sleep_to_grid(offset=3.0):
+    """Sleep to the tick boundary at `now`, plus the margin.
+
+    This is the WRITE alignment: a value written just past a render is picked up by the next one
+    on its own, and run_window_test's later call lands exactly one window after the write, so a
+    60 s window stays 60 s. It is NOT safe before a READ (see sleep_past).
+    """
     now = time.time()
     t = (now // TICK) * TICK + offset
     if t < now + 0.5:
         t += TICK
+    time.sleep(max(0, t - now))
+    return t
+
+
+def sleep_past(offset=3.0):
+    """Sleep past the FIRST tick boundary strictly after now, plus the margin. Use before a READ.
+
+    sleep_to_grid targets the boundary that has already rendered when now is 0.5-2.5 s past it:
+    up() forced site=garage at 15:18:20.5, it returned 15:18:23, and W1 read the tick rendered at
+    :20, before the write (run 3, 27/11: not_garage 2 s after up). Any tick at or before `now`
+    cannot carry a write made at `now`, so a read that must see the write waits for the next one.
+    """
+    now = time.time()
+    t = ((now // TICK) + 1) * TICK + offset
     time.sleep(max(0, t - now))
     return t
 

@@ -109,9 +109,13 @@ def settle():
     set_profile, or by up()'s input forcing, reaches it only when it next renders. Reading
     source_state in the same second as the write returns the PREVIOUS tick (run 1, 27/11: W1 read 8 s
     early as not_garage/not_mining, W6 read guard=passed on the tick before the guard profile).
-    sleep_to_grid waits to the next boundary plus the harness's own 3 s margin.
+    sleep_past waits past the first boundary STRICTLY AFTER the write, plus the harness's own 3 s
+    margin: up() forced site=garage at 15:18:20.5, so the tick at :20 had already rendered and
+    could not carry it; the :30 tick could (run 3, 27/11: W1 read not_garage 2 s after up because
+    the old wait stopped at :23). The window tests keep sleep_to_grid, whose write alignment lands
+    exactly one 60 s window later.
     """
-    rt.sleep_to_grid()
+    rt.sleep_past()
 
 
 def set_profile(name, price=None):
@@ -146,7 +150,16 @@ def down(quiet=False):
     rt.sh(["docker", "rm", "-f", HA], check=False)
     rt.sh(["docker", "volume", "rm", "-f", VOL], check=False)
     if not quiet:
+        # The door's own word on cleanup is not evidence: run 2 printed "removed container [], volume
+        # avalon-p16-src-config" while the volume still existed. Re-list after the rm and record it,
+        # so the SUMMARY carries the door's own post-run listing next to the operator's.
+        left_c = rt.sh(["docker", "ps", "-a", "--format", "{{.Names}}"], check=False).split()
+        left_v = rt.sh(["docker", "volume", "ls", "--format", "{{.Name}}"], check=False).split()
+        survived = [n for n in left_c if n == HA] + [v for v in left_v if v == VOL]
         say("removed container %s, volume %s" % (gone, VOL))
+        record("cleanup: %s and %s are gone" % (HA, VOL), not survived,
+               "post-rm ps -a avalon* %s | volume ls avalon* %s"
+               % ([n for n in left_c if n.startswith("avalon")], [v for v in left_v if v.startswith("avalon")]))
 
 
 def check_standins():
