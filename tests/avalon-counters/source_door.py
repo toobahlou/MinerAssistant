@@ -24,6 +24,7 @@ Standard library only. Containers: avalon-p16-src (+ its volume). Removed at the
 import hashlib
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -247,10 +248,20 @@ def restart_leg():
 
 
 def hash_bar():
-    inside = rt.sh(["docker", "exec", HA, "cat", "/config/packages/avalon_display.yaml"]).replace("\r\n", "\n").encode()
-    shipped = open(os.path.join(rt.REPO, "packages", "avalon_display.yaml"), "rb").read().replace(b"\r\n", b"\n")
-    a, b = hashlib.sha256(inside).hexdigest(), hashlib.sha256(shipped).hexdigest()
-    record("package the container runs is the file in the tree", a == b, "sha256 %s" % a)
+    """The container must run THIS tree's package, minus exactly the probe block build_config cuts.
+
+    The earlier version compared the container's (cut) file against the shipped file, so it could never
+    pass: two different texts by construction. The bar is the cut text, and separately the proof that the
+    cut removed the command_line probe and nothing else."""
+    inside = rt.sh(["docker", "exec", HA, "cat", "/config/packages/avalon_display.yaml"]).replace("\r\n", "\n")
+    shipped = open(os.path.join(rt.REPO, "packages", "avalon_display.yaml"), encoding="utf-8").read().replace("\r\n", "\n")
+    cut = rt.cut_probe(shipped)
+    a, b = hashlib.sha256(inside.encode()).hexdigest(), hashlib.sha256(cut.encode()).hexdigest()
+    trimmed = len(shipped.splitlines()) - len(cut.splitlines())
+    clean = "command_line" not in re.sub(r"(?m)^\s*#.*$", "", cut)
+    record("package the container runs is this tree's, minus the probe block", a == b and clean,
+           "container sha256 %s, shipped-minus-probe %s, %d lines cut, no command_line left: %s"
+           % (a, b, trimmed, clean))
 
 
 def run():

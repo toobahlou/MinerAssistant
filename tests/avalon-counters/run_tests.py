@@ -35,6 +35,14 @@ def sh(args, check=True, input=None):
 
 
 # ------------------------------------------------------------------ config + container
+def cut_probe(src):
+    """The one transformation build_config applies to the shipped package when the probe is not live.
+
+    source_door.py's hash bar needs the same text to compare against, so the cut lives here and nowhere
+    else: a bar that hashes the SHIPPED file against a container running the CUT file can never pass."""
+    return re.sub(r"(?m)^command_line:\r?\n(?:[ \t].*\r?\n|\r?\n)*", "", src)
+
+
 def build_config(probe_live=False, sources=False):
     """probe_live=False (the eight-plus-two window tests): the package copy has its command_line probe block cut out and
     a stand-in raw-site sensor takes its place, so the harness can force the held site. probe_live=True (site_door.py):
@@ -70,7 +78,7 @@ def build_config(probe_live=False, sources=False):
             # the next top-level key. A cut to the next `^template:` also ate the statistics `sensor:` block that sits
             # between the probe and `template:` after P15+P16, so the two means never existed in the test config and
             # the Envoy check could never run.
-            cut = re.sub(r"(?m)^command_line:\r?\n(?:[ \t].*\r?\n|\r?\n)*", "", src)
+            cut = cut_probe(src)
             bare = re.sub(r"(?m)^\s*#.*$", "", cut)
             assert cut != src and "command_line" not in bare, "probe block not cut cleanly"
             assert "sensor.avalon_display_site_raw" in bare, "the cut took the held-site template's raw input with it"
