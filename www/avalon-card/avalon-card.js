@@ -595,7 +595,10 @@
     entity_prefix: 'sensor.avalon_display_',
     price_entity: 'sensor.amber_haberfield_general_price',
     miner_power_entity: 'sensor.avalon_power_draw',
-    plug_power_entity: 'sensor.smart_wi_fi_plug_power'
+    // P17 hold 27/11: the Tapo plug is on the desktop PC, not the miner, so it is pointed at a
+    // non-existent entity and the Plug figure draws nothing. Display only - no counter, cost,
+    // solar/battery/grid split or heat figure reads the plug.
+    plug_power_entity: 'sensor.avalon_plug_not_installed'
   };
 
   function ms(v) {

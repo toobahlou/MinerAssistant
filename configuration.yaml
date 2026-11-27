@@ -86,9 +86,9 @@ recorder:
       - sensor.amber_haberfield_feed_in_forecast
       - sensor.amber_haberfield_general_forecast
       - binary_sensor.amber_haberfield_demand_window
-      # --- P12: plug power ---
-      - sensor.smart_wi_fi_plug_power
-      - sensor.smart_wi_fi_plug_energy
+      # --- P17 hold 27/11: the Tapo plug is on the desktop PC, not the miner, until Todd swaps it.
+      #     Plug pair left out of the recorder and the card's plug figure disabled to match.
+      #     No calculation reads the plug: every figure comes from sensor.avalon_power_draw.
       # --- P12: settings the current logic reads ---
       - input_number.heating_boost_offset
       - input_number.heating_off_offset
