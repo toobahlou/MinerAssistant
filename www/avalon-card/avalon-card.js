@@ -351,7 +351,7 @@
   var CSS = [
     ':host{display:block}',
     '*{margin:0;padding:0;box-sizing:border-box}',
-    '.card{width:600px;background:rgba(255,255,255,0.028);border:1px solid rgba(255,255,255,0.075);border-radius:16px;padding:18px 20px;',
+    '.card{width:600px;background:#0a1224;border:1px solid rgba(255,255,255,0.075);border-radius:16px;padding:18px 20px;',
     "box-shadow:0 8px 32px rgba(0,0,0,0.3), inset 0 1px 0 rgba(255,255,255,0.04);font-family:'IBM Plex Sans','Segoe UI',sans-serif;color:#e8eef8}",
     "svg text{font-family:'IBM Plex Mono',Consolas,monospace}",
     '.lbl{font-size:11px;color:#5dd0e8;text-transform:uppercase;letter-spacing:.14em;font-weight:600;opacity:.85}',

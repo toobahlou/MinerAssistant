@@ -1,0 +1,37 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Avalon card light-theme harness</title>
+<!--
+  Test page. Not served by HA. WHITE body = the HA light theme stand-in. Draws one fixture and writes computed colours
+  and geometry into the out element as JSON, for light_theme_door.py. Fetches nothing.  ?f=not_measured
+-->
+<style>body{margin:0;padding:20px;background:#ffffff;color:#000}</style>
+<div id="root"></div>
+<pre id="out"></pre>
+<script src="fixtures.js"></script>
+<script src="../../www/avalon-card/avalon-card.js"></script>
+<script>
+  (function () {
+    var q = new URLSearchParams(location.search);
+    var A = window.AvalonCard;
+    var style = document.createElement('style');
+    style.textContent = A.CSS.replace(':host{display:block}', '').replace('*{margin:0', '#root *{margin:0');
+    document.head.appendChild(style);
+    var root = document.getElementById('root');
+    root.innerHTML = A.render(A.buildModel(window.AVALON_FIXTURES.fixtures[q.get('f') || 'not_measured'].input));
+    function rgba(s) { var m = s.match(/[\d.]+/g).map(Number); return { r: m[0], g: m[1], b: m[2], a: m.length > 3 ? m[3] : 1 }; }
+    function lum(c) { var f = function (v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b); }
+    function ratio(a, b) { var x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); }
+    var card = root.querySelector('.card'), bg = rgba(getComputedStyle(card).backgroundColor), box = card.getBoundingClientRect();
+    function contrast(sel) {
+      return Array.prototype.map.call(root.querySelectorAll(sel), function (n) {
+        var c = rgba(getComputedStyle(n).color);
+        return { sel: sel, text: n.textContent.slice(0, 40), ratio: Math.round(ratio(c, bg) * 100) / 100 };
+      });
+    }
+    document.getElementById('out').textContent = JSON.stringify({
+      bg: bg, bgLum: lum(bg), card: { w: box.width, h: box.height },
+      contrast: [].concat(contrast('.lg u'), contrast('.one'), contrast('.note'))
+    });
+  })();
+</script>
