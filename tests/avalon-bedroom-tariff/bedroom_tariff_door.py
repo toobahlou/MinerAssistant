@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Avalon bedroom-tariff door — K1-K7 (Elon's 23:51 order, Lizy's K4b/K4c).
+"""Avalon bedroom-tariff door — K1-K7 (Elon's 23:51 order, Lizy's K4b/K4c, Uncle's K4d).
 
 Commit 2's only proof. Everything is read from the SHIPPED package text (the
 worktree file, LF-normalised), never hand-copied:
@@ -30,6 +30,13 @@ the trigger confirmed re-armed.
                                    again after >=2 s -> last_good_ts advances
   K4b same price, attributes only   0.45 restated with changed attributes ->
                                    last_good_ts advances and the cache stays 0.45
+  K4d cross-site hold              the cache holds the garage's 0.45 while
+                                   that house is in force; the identical held
+                                   value does NOT survive the move to a house
+                                   whose price entity is unavailable -> cache
+                                   'unknown', effective 'unavailable' (K4 is the
+                                   other half: the same 0.45 reads '0.45' when
+                                   it is tagged with the entity in force)
   K4c frozen numeric source        no source write -> last_good_ts does NOT
                                    advance across >=90 s; the stamp's provenance
                                    is rendered from the shipped block (clock +1 h
@@ -523,6 +530,59 @@ def run_cases(doc):
              and state_before == "0.45" and after["state"] == "0.45",
              "same value 0.45 restated with changed attributes only: a last_changed "
              "stamp would freeze here, a last_updated stamp advances")
+
+        # ---- K4d: a held value must not survive a cross-site move ------
+        # Commit 2's own sentence: a held value is reused only when it came
+        # from the entity now in force, so a site whose price entity has no
+        # live value reads unknown, never the other house's tariff. The
+        # shutdown template is already true (bedroom 0.45 since K4b), so the
+        # move onto a garage priced at 0.45 is not a crossing and must not fire.
+        set_price(GARAGE_PRICE, "0.45")
+        before_move = stops()
+        set_addr(ADDR_GARAGE)
+        settle(2.5)
+        at_garage = stops() - before_move
+        s_g = cached()
+        ts_g = ts_of(s_g)
+        set_price(GARAGE_PRICE, "unavailable")
+        settle(2.5)
+        s_gh = cached()
+        eff_gh = ha.state("sensor.amber_price_effective")
+        set_price(BEDROOM_PRICE, "unavailable")   # still on the garage
+        settle(2.5)
+        s_bu = cached()
+        eff_bu = ha.state("sensor.amber_price_effective")
+        set_addr(ADDR_BEDROOM)
+        settle(3)
+        s_x = cached()
+        eff_x = ha.state("sensor.amber_price_effective")
+        ga, gha, bua, xa = (s.get("attributes", {}) for s in (s_g, s_gh, s_bu, s_x))
+        door("K4d", "held at the garage, unknown across the move",
+             "{} / {} / {}".format(s_gh["state"], s_bu["state"], s_x["state"]),
+             at_garage == 0
+             and s_g["state"] == "0.45" and ga.get("source_entity") == GARAGE_PRICE
+             and s_gh["state"] == "0.45" and gha.get("source_entity") == GARAGE_PRICE
+             and ts_of(s_gh) == ts_g
+             and eff_gh["state"] == "0.45"
+             and eff_gh.get("attributes", {}).get("source") == "cached"
+             and s_bu["state"] == "0.45" and bua.get("source_entity") == GARAGE_PRICE
+             and eff_bu["state"] == "0.45"
+             and eff_bu.get("attributes", {}).get("source") == "cached"
+             and s_x["state"] == "unknown" and xa.get("source_entity") == BEDROOM_PRICE
+             and eff_x["state"] == "unavailable",
+             "garage 0.45 in force ({} new stops on the move); garage unavailable -> "
+             "cache {} tagged {!r}, ts held at {}, effective {} ({!r}); bedroom "
+             "unavailable while still on the garage -> cache {} tagged {!r}, effective "
+             "{} ({!r}); then the move to the bedroom -> cache {} tagged {!r}, effective "
+             "{} - none of the held 0.45 survives the move. K4 is the other half of the "
+             "pair: the identical 0.45 reads {} when it is tagged with the entity in "
+             "force.".format(
+                 at_garage, s_gh["state"], gha.get("source_entity"), ts_of(s_gh),
+                 eff_gh["state"], eff_gh.get("attributes", {}).get("source"),
+                 s_bu["state"], bua.get("source_entity"),
+                 eff_bu["state"], eff_bu.get("attributes", {}).get("source"),
+                 s_x["state"], xa.get("source_entity"), eff_x["state"],
+                 s_g["state"]))
 
         # ---- K4c: a frozen numeric source stops advancing the stamp ----
         set_price(BEDROOM_PRICE, "0.25")
