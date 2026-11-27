@@ -22,7 +22,6 @@ function door(name, fn) {
 const text = (m) => m.rows.map((r) => r.text);
 const DASH = '–';
 const NM = 'not measured';
-const FOOT = "kWh is the miner's own power figure, not a metered plug.";
 
 // ---------- 1. the three menu14 cards
 door('winter: rows, centre, sentence as drawn', () => {
@@ -34,7 +33,6 @@ door('winter: rows, centre, sentence as drawn', () => {
   assert.strictEqual(m.centre.text, '21.5c');
   assert.strictEqual(m.centre.sub, 'avg c/kWh');
   assert.strictEqual(m.sentence, '38% renewable, at 21.5c a kWh, over 6 hours of mining.');
-  assert.strictEqual(m.footer, FOOT);
 });
 door('cloudy: paid 6.4c (solar and battery at 0c), 69% renewable', () => {
   const m = buildModel(F.cloudy.input);
@@ -67,7 +65,7 @@ door('bars: Amber $/kWh becomes cents (0.142 $ -> 14.2c) and mined hours sum to 
   assert.strictEqual(m.chart.bars[7].cents, 38);
   const mined = m.chart.bars.reduce((s, b) => s + b.mined, 0);
   assert.ok(Math.abs(mined - 7.3) < 1e-9, 'mined ' + mined);
-  assert.strictEqual(m.chart.hint, 'green bars = mining');
+  assert.strictEqual(m.chart.hint, 'green = mining');
   assert.strictEqual(m.chart.paidText, 'paid 6.4c');
   assert.strictEqual(m.chart.highest.text, 'highest 46c');
   assert.strictEqual(m.chart.lowest.text, 'lowest 11c');
@@ -92,11 +90,11 @@ door('not measured: four rows say not measured, heat/hours real, ring dashed, ce
   assert.strictEqual(m.kwhText, '3.1 kWh used');
   assert.strictEqual(m.sentence, '7.3 hours of mining on 3.1 kWh. Power source and price are not measured yet.');
 });
-door('not measured: chart is the plain 24 hour strip with the price note', () => {
+door('not measured: chart is the plain 24 hour strip, no note', () => {
   const m = buildModel(F.not_measured.input);
   assert.strictEqual(m.chart.kind, 'strip');
   assert.strictEqual(m.chart.hint, 'green = mining');
-  assert.strictEqual(m.chart.note, 'Price: not measured. The bars need the price where the miner is plugged in.');
+  assert.strictEqual(m.chart.note, null);
   assert.strictEqual(m.chart.paid, null);
 });
 door('not measured: week days read as dashed outlines with the hours ring, then dots', () => {
@@ -124,7 +122,7 @@ door('off day: empty solid track (not dashed), no heat arc, no hours arc; price 
   assert.strictEqual(m.ring.heat, 0);
   assert.strictEqual(m.ring.hours, 0);
   assert.strictEqual(m.chart.kind, 'bars');
-  assert.strictEqual(m.chart.hint, 'no green bars = it did not mine');
+  assert.strictEqual(m.chart.hint, 'green = mining');
   assert.strictEqual(m.chart.paid, null);
   assert.strictEqual(m.chart.paidText, null);
   assert.ok(m.chart.bars.every((b) => b.mined === 0));
@@ -136,14 +134,14 @@ door('off day in the week reads as empty tracks, not as not measured and not as 
   assert.strictEqual(m.week[2].ring.kind, 'off');
   assert.strictEqual(m.week[2].future, false);
 });
-door('price missing: percentages as normal, centre dash, strip + note, sentence', () => {
+door('price missing: percentages as normal, centre dash, strip with no note, sentence', () => {
   const m = buildModel(F.price_missing.input);
   assert.deepStrictEqual(text(m), ['45%', '10%', '14%', '31%', '0%', '7.3 of 24']);
   assert.strictEqual(m.ring.kind, 'ok');
   assert.strictEqual(m.centre.text, DASH);
   assert.strictEqual(m.centre.dim, true);
   assert.strictEqual(m.chart.kind, 'strip');
-  assert.strictEqual(m.chart.note, 'Price: not measured. The bars need the price where the miner is plugged in.');
+  assert.strictEqual(m.chart.note, null);
   assert.strictEqual(m.sentence, '69% renewable, over 7.3 hours of mining. Price is not measured yet.');
 });
 
@@ -321,6 +319,64 @@ door('unavailable draw marks the real weekday, not Monday', () => {
     assert.strictEqual(seen.length, 1);
     assert.strictEqual(seen[0].state, 'unavailable');
     assert.deepStrictEqual(seen[0].week.map((d) => d.today), [false, false, true, false, false, false, false]);
+  });
+});
+
+// ---------- 10. price section wording and both meters (P17 items 2 and 4)
+const render = card.render;
+const withPower = (input, power) => Object.assign({}, input, { power: power });
+const usedLines = (m) => (render(m).match(/<p class="used">[^<]*<\/p>/g) || []).map((x) => x.replace(/<\/?p[^>]*>/g, ''));
+
+door('price missing: the price section is grey bars and nothing else - no note, no not measured, no error', () => {
+  const s = render(buildModel(F.price_missing.input));
+  const i = s.indexOf('Price today'), j = s.indexOf('This week', i);
+  assert.ok(i > 0 && j > i, 'price section located');
+  const block = s.slice(i, j);
+  assert.ok(block.indexOf('class="note"') < 0, 'no note element in the price section');
+  assert.ok(!/not measured/i.test(block), 'no not measured in the price section');
+  assert.ok(!/error/i.test(block), 'no error in the price section');
+  assert.ok(block.indexOf('<svg') >= 0, 'the hour bars still draw');
+  assert.ok(/Price is not measured yet\./.test(s), 'the Today sentence still carries the off fact, outside this block');
+});
+
+door('power: both meters draw on one line, whole watts, miner first', () => {
+  assert.deepStrictEqual(usedLines(buildModel(withPower(F.winter.input, { miner: 3250.4, plug: 3179.6 }))),
+    ['2.6 kWh used', 'Miner 3250 W · Plug 3180 W']);
+});
+door('power: plug missing draws the miner figure alone, no descriptor', () => {
+  assert.deepStrictEqual(usedLines(buildModel(withPower(F.winter.input, { miner: 3250, plug: null }))),
+    ['2.6 kWh used', 'Miner 3250 W']);
+});
+door('power: miner missing and the plug readable draws the plug alone', () => {
+  assert.deepStrictEqual(usedLines(buildModel(withPower(F.winter.input, { miner: null, plug: 3180 }))),
+    ['2.6 kWh used', 'Plug 3180 W']);
+});
+door('power: the two disagreeing are drawn as read, no mismatch word anywhere', () => {
+  const m = buildModel(withPower(F.winter.input, { miner: 3250, plug: 2900 }));
+  assert.deepStrictEqual(usedLines(m), ['2.6 kWh used', 'Miner 3250 W · Plug 2900 W']);
+  assert.ok(!/mismatch|disagree/i.test(render(m)), 'no mismatch or disagree wording on the card');
+});
+door('power: neither readable draws no power line at all', () => {
+  assert.deepStrictEqual(usedLines(buildModel(withPower(F.winter.input, { miner: null, plug: null }))), ['2.6 kWh used']);
+  assert.deepStrictEqual(usedLines(buildModel(F.winter.input)), ['2.6 kWh used']);   // no power on the input at all
+});
+door('power: loadInput reads live states - unavailable/unknown/blank are null, 3250.0 is 3250, entities config-overridable', () => {
+  const stub = (states) => ({ states: states, callWS: () => Promise.resolve({}) });
+  const A = stub({ 'sensor.avalon_power_draw': { state: '3250.0' }, 'sensor.smart_wi_fi_plug_power': { state: 'unavailable' } });
+  const B = stub({ 'sensor.avalon_power_draw': { state: 'unknown' }, 'sensor.smart_wi_fi_plug_power': { state: '' } });
+  const C = stub({ 'sensor.x': { state: '12' }, 'sensor.y': { state: 'nope' } });
+  return loadInput(A, {}, NOW).then((i) => {
+    assert.deepStrictEqual(i.power, { miner: 3250, plug: null });
+    assert.strictEqual(buildModel(i).power.miner, 3250, 'copied onto the model');
+    return loadInput(B, {}, NOW);
+  }).then((i) => {
+    assert.deepStrictEqual(i.power, { miner: null, plug: null });
+    return loadInput({ callWS: () => Promise.resolve({}) }, {}, NOW);
+  }).then((i) => {
+    assert.deepStrictEqual(i.power, { miner: null, plug: null }, 'a hass with no .states reads null, not a throw');
+    return loadInput(C, { miner_power_entity: 'sensor.x', plug_power_entity: 'sensor.y' }, NOW);
+  }).then((i) => {
+    assert.deepStrictEqual(i.power, { miner: 12, plug: null }, 'entities are config-overridable');
   });
 });
 

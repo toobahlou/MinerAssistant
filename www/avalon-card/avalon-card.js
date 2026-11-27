@@ -20,8 +20,6 @@
 
   var DASH = '–';
   var NM = 'not measured';
-  var FOOTER = "kWh is the miner's own power figure, not a metered plug.";
-  var PRICE_NOTE = 'Price: not measured. The bars need the price where the miner is plugged in.';
   var DAY_LABELS = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
   var EPS = 1e-9;
 
@@ -235,10 +233,10 @@
       bars.push({ hour: h, cents: cents, mined: src && num(src.mined) !== null ? clamp01(src.mined) : 0 });
     }
     var barsOk = priced > 0 && (an.src === 'ok' ? an.priceOk : an.src === 'dash');
-    var hint = an.state === 'off' ? 'no green bars = it did not mine' : 'green bars = mining';
+    var hint = 'green = mining';
 
     if (!barsOk) {
-      return { kind: 'strip', hint: 'green = mining', note: PRICE_NOTE, bars: bars, paid: null, paidText: null, lowest: null, highest: null, lo: null, hi: null, ticks: [] };
+      return { kind: 'strip', hint: 'green = mining', note: null, bars: bars, paid: null, paidText: null, lowest: null, highest: null, lo: null, hi: null, ticks: [] };
     }
 
     var cs = [];
@@ -313,7 +311,7 @@
         chart: buildChart(null, { src: 'nm' }, cfg),
         week: week,
         sentence: 'Home Assistant has no figures for today yet.',
-        footer: FOOTER
+        power: input.power || null
       };
     }
 
@@ -328,7 +326,7 @@
       chart: buildChart(today, an, cfg),
       week: week,
       sentence: sentenceFor(an),
-      footer: FOOTER
+      power: input.power || null
     };
   }
 
@@ -446,6 +444,17 @@
     return o.join('');
   }
 
+  // The two meters on one line, whole watts. No figure drawn = no line at all, and no descriptor either way.
+  function powerText(power) {
+    power = power || {};
+    var parts = [];
+    [['miner', 'Miner'], ['plug', 'Plug']].forEach(function (p) {
+      var w = num(power[p[0]]);
+      if (w !== null) parts.push(p[1] + ' ' + Math.round(w) + ' W');
+    });
+    return parts.length ? parts.join(' \u00b7 ') : null;
+  }
+
   function keyHtml(model) {
     var out = [];
     model.rows.forEach(function (r, i) {
@@ -454,6 +463,8 @@
       out.push('<div class="lg ' + cls + '"><i style="background:' + KEY_COLOUR[r.id] + '"></i>' + esc(r.label) + u + esc(r.text) + '</u></div>');
     });
     out.push('<p class="used">' + esc(model.kwhText) + '</p>');
+    var pw = powerText(model.power);
+    if (pw !== null) out.push('<p class="used">' + esc(pw) + '</p>');
     return out.join('');
   }
 
@@ -541,9 +552,10 @@
       o.push('<text x="' + f1(X(p[0])) + '" y="' + (h + 15) + '" text-anchor="' + p[2] + '" font-size="11" fill="' + C.DIMC + '">' + p[1] + '</text>');
     });
     o.push('</svg>');
+    var vis = '<div class="vis">' + o.join('') + '</div>';
+    if (chart.note === null || chart.note === undefined || chart.note === '') return vis;   // no note: the bars alone
     var note = chart.note.split('. ');
-    return '<div class="vis">' + o.join('') + '</div>' +
-      '<p class="note" style="margin-top:0"><b style="color:#e8eef8;font-weight:600">' + esc(note[0]) + '.</b> ' + esc(note.slice(1).join('. ')) + '</p>';
+    return vis + '<p class="note" style="margin-top:0"><b style="color:#e8eef8;font-weight:600">' + esc(note[0]) + '.</b> ' + esc(note.slice(1).join('. ')) + '</p>';
   }
 
   function weekHtml(model) {
@@ -563,9 +575,9 @@
     return '<div class="card">' +
       '<div class="hd"><div class="lbl">Mining today</div></div>' +
       '<div class="top"><div class="left">' + keyHtml(model) + '</div>' + donut(200, model.ring, model.centre) + '</div>' +
-      sec('Price today, and when it mined', model.chart.hint, chart) +
+      sec('Price today', model.chart.hint, chart) +
       sec('This week', '', weekHtml(model)) +
-      sec('Today', '', '<p class="one">' + esc(model.sentence) + '</p><p class="note">' + esc(model.footer) + '</p>') +
+      sec('Today', '', '<p class="one">' + esc(model.sentence) + '</p>') +
       '</div>';
   }
 
@@ -581,7 +593,9 @@
 
   var LOAD_DEFAULTS = {
     entity_prefix: 'sensor.avalon_display_',
-    price_entity: 'sensor.amber_haberfield_general_price'
+    price_entity: 'sensor.amber_haberfield_general_price',
+    miner_power_entity: 'sensor.avalon_power_draw',
+    plug_power_entity: 'sensor.smart_wi_fi_plug_power'
   };
 
   function ms(v) {
@@ -645,6 +659,25 @@
     return { todayIndex: todayIndex, today: today, week: week };
   }
 
+  // Live power, read from hass.states (not statistics): the miner's own figure and the plug, side by side.
+  // A state that cannot be read is null, never 0. Three of the test stubs carry no .states at all.
+  function powerNow(hass, cfg) {
+    cfg = cfg || {};
+    var states = hass && hass.states ? hass.states : {};
+    function read(id) {
+      var st = states[id];
+      var raw = st ? st.state : null;
+      if (typeof raw === 'number') return isFinite(raw) ? raw : null;
+      if (typeof raw !== 'string' || raw.trim() === '' || raw === 'unavailable' || raw === 'unknown') return null;
+      var n = Number(raw);
+      return isFinite(n) ? n : null;
+    }
+    return {
+      miner: read(cfg.miner_power_entity || LOAD_DEFAULTS.miner_power_entity),
+      plug: read(cfg.plug_power_entity || LOAD_DEFAULTS.plug_power_entity)
+    };
+  }
+
   // Reads through the hass object only (callWS = HA's own websocket, the same one the frontend uses). Returns a promise of input.
   function loadInput(hass, cfg, now) {
     cfg = cfg || {};
@@ -658,7 +691,11 @@
                                  statistic_ids: ids, period: 'hour', types: ['change'] });
     var price = hass.callWS({ type: 'recorder/statistics_during_period', start_time: start, end_time: end,
                               statistic_ids: [priceId], period: 'hour', types: ['mean'] });
-    return Promise.all([counters, price]).then(function (r) { return statsToInput(r[0], r[1], cfg, now); });
+    return Promise.all([counters, price]).then(function (r) {
+      var input = statsToInput(r[0], r[1], cfg, now);
+      input.power = powerNow(hass, cfg);
+      return input;
+    });
   }
 
   // ---------------------------------------------------------------- the element
@@ -714,7 +751,7 @@
     }
   }
 
-  var api = { buildModel: buildModel, render: render, CSS: CSS, DEFAULTS: DEFAULTS, statsToInput: statsToInput, loadInput: loadInput, refresh: refresh, COUNTERS: COUNTERS };
+  var api = { buildModel: buildModel, render: render, CSS: CSS, DEFAULTS: DEFAULTS, statsToInput: statsToInput, loadInput: loadInput, refresh: refresh, COUNTERS: COUNTERS, powerNow: powerNow };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.AvalonCard = api;
 })(typeof window !== 'undefined' ? window : this);

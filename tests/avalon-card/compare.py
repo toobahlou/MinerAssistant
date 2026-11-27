@@ -1,7 +1,7 @@
 """Set harness screenshots beside Salty's drawings and report how far apart they are.
     python -I tests/avalon-card/compare.py <shots_dir> <salty_dir> <out_dir>
 <salty_dir> holds menu14_card.png, menu14_not_measured.png, menu15_states.png (OUTBOX/mockups_avalon_2511 in the workspace).
-Drawn cards have no footer line; the card here adds the plan 7.1 ruling 5 footer, so only the top COMPARE_H rows are scored.
+Neither card draws a footer line (owner cut it 27/11/2026), so only the top COMPARE_H rows are scored: the Today block sits below them.
 Salty's PNGs load IBM Plex from the web; the harness fetches nothing, so text uses the system fallback. Text pixels will differ.
 """
 import os, sys

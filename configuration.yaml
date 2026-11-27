@@ -86,7 +86,7 @@ recorder:
       - sensor.amber_haberfield_feed_in_forecast
       - sensor.amber_haberfield_general_forecast
       - binary_sensor.amber_haberfield_demand_window
-      # --- P12: metered plug ---
+      # --- P12: plug power ---
       - sensor.smart_wi_fi_plug_power
       - sensor.smart_wi_fi_plug_energy
       # --- P12: settings the current logic reads ---
