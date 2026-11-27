@@ -102,6 +102,65 @@ def num(v):
         return None
 
 
+def _sv(eid):
+    """An entity's state as a stripped string ('' when it is missing or null)."""
+    s = rt.state(eid) or {}
+    v = s.get("state")
+    return "" if v is None else str(v).strip()
+
+
+def same(want, got):
+    """Whether a stand-in sensor has caught up with the value written to its input_text.
+
+    A numeric write is carried when the sensor reads it (within 1e-3; the states are strings like
+    "1.156"). A NON-numeric write can never be carried: the five stand-ins are numeric-typed template
+    sensors (unit_of_measurement kW, state_class measurement), so HA runs the state through its
+    number validator and a write like W7's "n/a" becomes None -> "unknown". There the ordering the
+    poll establishes is that the stale NUMBER is gone - a non-numeric, non-empty state - not that
+    the sensor equals "n/a". Comparing the two as strings would never be true and would burn the
+    full timeout on W7.
+    """
+    w = num(want)
+    if w is None:
+        return got != "" and num(got) is None
+    g = num(got)
+    return g is not None and abs(w - g) <= 0.001
+
+
+def await_sources(timeout=30, step=1.0):
+    """Poll the five stand-in SENSORS until each has caught up with the value just written to its input_text.
+
+    "Caught up" is per value: a number must be there (1e-3), and a non-numeric write is carried as a
+    non-numeric state, because a numeric-typed sensor cannot hold a string - see same().
+
+    The counter block and the stand-ins are two independent 10 s time_pattern renders, and nothing
+    orders them against each other. sleep_past() past the next boundary proves the COUNTER rendered;
+    it does not prove the stand-in it reads had rendered first. So a counter tick can read a stand-in
+    still carrying the PREVIOUS profile - run 7's W6 red at 17:16:23 (guard=passed off a stale l=1.0
+    when the write was l=0.5), run 1's W6, and run 6's W6 the time the toss went the other way. The
+    same exposure sits under every leg, so this waits at the choke point (settle) rather than at W6.
+
+    The input_text is only the EXPECTATION - it lands synchronously, so polling it would pass
+    instantly and reproduce the bug. The poll is on SRC.values(), the exact sensor ids the package
+    reads: once those carry the write, one boundary later the counter reads them.
+
+    Silent on success, so a clean run stays at 33 rows; on timeout it records one FAIL naming each
+    stale entity and its actual value and returns False, and the caller carries on to the end.
+    """
+    want = {k: _sv("input_text.src_" + k) for k in SRC}
+    deadline = time.time() + timeout
+    while True:
+        stale = ["%s=%r (want %r)" % (eid, _sv(eid), want[k])
+                 for k, eid in SRC.items() if not same(want[k], _sv(eid))]
+        if not stale:
+            return True
+        if time.time() >= deadline:
+            record("stand-ins carry the profile write", False,
+                   "stale after %d s: %s" % (timeout, ", ".join(stale)))
+            return False
+        time.sleep(step)
+
+
 def settle():
     """An input written between ticks is only in the sensor on the NEXT tick.
 
@@ -114,7 +173,12 @@ def settle():
     could not carry it; the :30 tick could (run 3, 27/11: W1 read not_garage 2 s after up because
     the old wait stopped at :23). The window tests keep sleep_to_grid, whose write alignment lands
     exactly one 60 s window later.
+
+    await_sources() comes first: the boundary sleep_past waits for orders the counter's render, not
+    the stand-ins' render on that same boundary, and the counter reads the stand-ins. Both callers
+    (set_profile and the top of run() after up()) come through here, so the ordering is fixed once.
     """
+    await_sources()
     rt.sleep_past()
 
 
@@ -249,17 +313,28 @@ def wait_state(want, timeout=900, step=5):
 
 
 def wait_gap(pin, timeout=900, step=5):
-    """Wait until the gap attribute is the pinned value. gap_w is '' until the Envoy check runs."""
+    """Wait until the gap attribute is the pinned value. gap_w is '' until the Envoy check runs.
+
+    Convergence bound, not a measurement: its own PASS row carries the pin, the tolerance and the
+    measured elapsed in the detail (the label stays fixed so runs compare row by row), and the FAIL
+    row carries what the gap was still reading. The three attributes are asserted separately by
+    expect_attrs("W3", ...) after the window, which is the row a band or share failure lands on.
+    """
     want, tol = pin[0], pin[1]
-    end = time.time() + timeout
+    start = time.time()
+    end = start + timeout
     while time.time() < end:
         g = num(attr(STATE, "gap_w"))
         if g is not None and abs(g - want) <= tol:
-            say("gap_w -> %s W (pin %s +/- %s W)" % (g, want, tol))
+            elapsed = int(round(time.time() - start))
+            say("gap_w -> %s W (pin %s +/- %s W) after %d s" % (g, want, tol, elapsed))
+            record("W3 gap_w converged to pin", True,
+                   "gap_w %s W (pin %s +/- %s W) after %d s" % (g, want, tol, elapsed))
             return True
         time.sleep(step)
-    record("wait for gap %s +/- %s W" % (want, tol), False,
-           "gap_w still %r after %d s (band %r)" % (attr(STATE, "gap_w"), timeout, attr(STATE, "band_w")))
+    record("W3 gap_w did not converge to pin", False,
+           "gap_w still %r (pin %s +/- %s W) after %d s (band %r)"
+           % (attr(STATE, "gap_w"), want, tol, timeout, attr(STATE, "band_w")))
     return False
 
 
@@ -367,10 +442,11 @@ def run():
     set_profile("sunny")
     if wait_state("ok", timeout=420) and wait_gap(leg["W3"]["attrs"]["gap_w"], timeout=900):
         window("W3 agreed", leg["W3"]["per_hour"])
-        # A convergence bound, not a measurement: wait_gap() above already held gap_w to this same
-        # pin for up to 900 s, so the row can only fail on band_w or the shares. Labelled as such so
-        # the SUMMARY does not read as an independent read of the gap.
-        expect_attrs("W3", leg["W3"]["attrs"], row="W3 gap_w converges to pin within 900 s")
+        # Two rows, on purpose: wait_gap() above is the convergence bound and now records its own PASS
+        # with the measured elapsed. This row is the measurement, so its label names all three attrs
+        # it asserts - a band_w or share_solar failure must not read as a gap failure in the SUMMARY.
+        # gap_w stays here because this is a fresh read after the 60 s window, not a duplicate.
+        expect_attrs("W3", leg["W3"]["attrs"], row="W3 attrs: gap_w, band_w, share_solar")
 
     # W4: battery charging with a real import
     set_profile("import")

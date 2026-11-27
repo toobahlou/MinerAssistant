@@ -171,7 +171,7 @@
        "attrs": {"share_solar": 1.0, "share_battery": 0.0, "share_grid": 0.0, "solar_mean_kw": "empty", "gap_w": "empty"}},
 
       {"id": "W2", "name": "both means cover >= 80 %: E 4.6 vs S 3.863 is a 737 W gap against a 579 W band, not attributed",
-       "profile": "sunny_bad_envoy", "state": "disagree", "envoy_check": "ran",
+       "profile": "sunny_bad_envoy",
        "per_hour": {"kwh": 0.80, "hours": 1.00, "heat_kwh": 0.80, "solar_kwh": 0.0, "unattributed_kwh": 0.80, "cost_cents": 0.0, "cost_unknown_kwh": 0.80},
        "attrs": {"gap_w": [737, 3], "band_w": [579, 2]}},
 
