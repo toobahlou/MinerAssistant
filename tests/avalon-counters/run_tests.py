@@ -202,10 +202,13 @@ def set_inputs(s):
                                                                                          "friendly_name": "Avalon Display Site"}})
 
 
-def read_counters():
+ACC = PFX + "acc_"      # the 10 s accumulators: the window tests read these, the card's counters are 5-minute copies of them
+
+
+def read_counters(prefix=ACC):
     out = {}
     for c in COUNTERS:
-        s = state(PFX + c)
+        s = state(prefix + c)
         out[c] = float(s["state"]) if s and s["state"] not in ("unknown", "unavailable") else None
     return out
 
@@ -356,7 +359,7 @@ def card_ids(results):
         ok &= good
         print("   %-40s %s" % (prefix + n, "exists" if good else "MISSING"))
     live = sorted(e["entity_id"] for e in api("GET", "states") if e["entity_id"].startswith(prefix)
-                  and not e["entity_id"].endswith(("_site", "_site_raw", "_source_state")))
+                  and not e["entity_id"].startswith(ACC) and not e["entity_id"].endswith(("_site", "_site_raw", "_source_state")))
     same = live == sorted(prefix + n for n in ids)
     print("   package makes exactly the card's list: %s (%d live ids)" % ("yes" if same else "NO: " + str(live), len(live)))
     results.append(("card ids", ok and same))

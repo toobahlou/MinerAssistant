@@ -46,7 +46,7 @@ def main():
     # Two trigger blocks after P15+P16: the held site first, the counters second. Pick the counter
     # block by its own content, never by position, so adding a block cannot silently point the
     # counts at the wrong one.
-    counters = [b for b in blocks if any(x["unique_id"] == "avalon_display_kwh" for x in b["sensor"])]
+    counters = [b for b in blocks if any(x["unique_id"] == "avalon_display_acc_kwh" for x in b["sensor"])]
     assert len(counters) == 1, "expected one counter block, found %d" % len(counters)
     counter_block = counters[0]
     print("top-level keys:  %s" % ", ".join(doc))

@@ -152,7 +152,7 @@ def tick(variables, states, attrs, case, now):
         ctx[name] = render(env, raw, ctx)
     out = {}
     for uid in COUNTERS:
-        out[uid] = _float(env.from_string(states["avalon_display_" + uid]).render(**ctx))
+        out[uid] = _float(env.from_string(states["avalon_display_acc_" + uid]).render(**ctx))
     env2 = make_env(case, now, "ok", {})
     src_state = env2.from_string(states["avalon_display_source_state"]).render(**ctx).strip()
     src_attrs = {}

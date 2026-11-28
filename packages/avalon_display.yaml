@@ -139,7 +139,11 @@ template:
             {% set waiting = raw_site != held and (this.attributes.pending | default('')) == raw_site %}
             {{ since if waiting and (now_ts - since) < hold_s else now_ts }}
 
-  # The counters.
+  # The counters, in two halves so the recorder writes little.
+  # This block counts every 10 s into the Avalon Display Acc ... sensors. They are NOT in the
+  # recorder list, so they never write a row. HA still restores them across a restart, and an
+  # accumulator with no number yet starts from its counter's value, so no total resets.
+  # The block after it copies each accumulator into the counter the card reads, every 5 minutes.
   - triggers:
       - trigger: time_pattern
         seconds: "/10"
@@ -261,42 +265,62 @@ template:
       # costed and those kWh go to Cost not known.
       r_cost: "{{ ((p_kw if bedroom else grid_kw) * price_c) if (price_ok and (bedroom or attributed)) else 0 }}"
       r_cost_unknown: "{{ p_kw if not (bedroom or attributed) else ((p_kw if bedroom else grid_kw) if not price_ok else 0) }}"
+      # ---- the 5-minute window (sensor.avalon_display_acc_window, below) ---------------
+      # Window id = floor(now / 300 s). The first tick of a new id closes the old window: its sums
+      # become the closed_* attributes (averages already divided) and this tick starts a fresh one.
+      # Power counts raw watts, 0 when not mining. Price counts only ticks with a price.
+      w_id: "{{ (now_ts // 300) | int }}"
+      # `this` is not visible in a block's variables: read the entity by name. It still holds the
+      # previous tick's values, because the new state is written after this render.
+      w_prev: "{{ states('sensor.avalon_display_acc_window') | int(-1) if states('sensor.avalon_display_acc_window') | is_number else -1 }}"
+      w_new: "{{ w_id != w_prev }}"
+      w_n_old: "{{ state_attr('sensor.avalon_display_acc_window', 'n') | int(0) }}"
+      w_np_old: "{{ state_attr('sensor.avalon_display_acc_window', 'n_price') | int(0) }}"
+      w_sum_w_old: "{{ state_attr('sensor.avalon_display_acc_window', 'sum_w') | float(0) }}"
+      w_sum_p_old: "{{ state_attr('sensor.avalon_display_acc_window', 'sum_price') | float(0) }}"
+      w_close: "{{ w_new and w_prev >= 0 and w_n_old > 0 }}"
+      w_watts: "{{ p_raw | float(0) if mining else 0 }}"
+      w_price: "{{ price_c if price_ok else 0 }}"
+      w_hasp: "{{ 1 if price_ok else 0 }}"
     sensor:
-      - name: "Avalon Display kWh"
-        unique_id: avalon_display_kwh
+      - name: "Avalon Display Acc kWh"
+        unique_id: avalon_display_acc_kwh
         unit_of_measurement: "kWh"
         device_class: energy
         state_class: total_increasing
         state: >-
           {% set dt = as_timestamp(trigger.now) - (this.attributes.last_ts | default(0) | float(0)) %}
           {% set dt_h = dt / 3600 if 0 < dt <= max_gap_s else 0 %}
-          {{ ((this.state | float(0)) + dt_h * r_kwh) | round(6) }}
+          {% set base = this.state | float(0) if this.state | is_number else states('sensor.avalon_display_kwh') | float(0) %}
+          {{ (base + dt_h * r_kwh) | round(6) }}
         attributes:
           last_ts: "{{ as_timestamp(trigger.now) }}"
-      - name: "Avalon Display Hours"
-        unique_id: avalon_display_hours
+      - name: "Avalon Display Acc Hours"
+        unique_id: avalon_display_acc_hours
         unit_of_measurement: "h"
         device_class: duration
         state_class: total_increasing
         state: >-
           {% set dt = as_timestamp(trigger.now) - (this.attributes.last_ts | default(0) | float(0)) %}
           {% set dt_h = dt / 3600 if 0 < dt <= max_gap_s else 0 %}
-          {{ ((this.state | float(0)) + dt_h * r_hours) | round(6) }}
+          {% set base = this.state | float(0) if this.state | is_number else states('sensor.avalon_display_hours') | float(0) %}
+          {{ (base + dt_h * r_hours) | round(6) }}
         attributes:
           last_ts: "{{ as_timestamp(trigger.now) }}"
-      - name: "Avalon Display Heat kWh"
-        unique_id: avalon_display_heat_kwh
+      - name: "Avalon Display Acc Heat kWh"
+        unique_id: avalon_display_acc_heat_kwh
         unit_of_measurement: "kWh"
         device_class: energy
         state_class: total_increasing
         state: >-
           {% set dt = as_timestamp(trigger.now) - (this.attributes.last_ts | default(0) | float(0)) %}
           {% set dt_h = dt / 3600 if 0 < dt <= max_gap_s else 0 %}
-          {{ ((this.state | float(0)) + dt_h * r_heat) | round(6) }}
+          {% set base = this.state | float(0) if this.state | is_number else states('sensor.avalon_display_heat_kwh') | float(0) %}
+          {{ (base + dt_h * r_heat) | round(6) }}
         attributes:
           last_ts: "{{ as_timestamp(trigger.now) }}"
-      - name: "Avalon Display Solar kWh"
-        unique_id: avalon_display_solar_kwh
+      - name: "Avalon Display Acc Solar kWh"
+        unique_id: avalon_display_acc_solar_kwh
         unit_of_measurement: "kWh"
         device_class: energy
         state_class: total_increasing
@@ -305,11 +329,12 @@ template:
         state: >-
           {% set dt = as_timestamp(trigger.now) - (this.attributes.last_ts | default(0) | float(0)) %}
           {% set dt_h = dt / 3600 if 0 < dt <= max_gap_s else 0 %}
-          {{ ((this.state | float(0)) + dt_h * r_solar) | round(6) }}
+          {% set base = this.state | float(0) if this.state | is_number else states('sensor.avalon_display_solar_kwh') | float(0) %}
+          {{ (base + dt_h * r_solar) | round(6) }}
         attributes:
           last_ts: "{{ as_timestamp(trigger.now) }}"
-      - name: "Avalon Display Battery kWh"
-        unique_id: avalon_display_battery_kwh
+      - name: "Avalon Display Acc Battery kWh"
+        unique_id: avalon_display_acc_battery_kwh
         unit_of_measurement: "kWh"
         device_class: energy
         state_class: total_increasing
@@ -317,74 +342,98 @@ template:
         state: >-
           {% set dt = as_timestamp(trigger.now) - (this.attributes.last_ts | default(0) | float(0)) %}
           {% set dt_h = dt / 3600 if 0 < dt <= max_gap_s else 0 %}
-          {{ ((this.state | float(0)) + dt_h * r_battery) | round(6) }}
+          {% set base = this.state | float(0) if this.state | is_number else states('sensor.avalon_display_battery_kwh') | float(0) %}
+          {{ (base + dt_h * r_battery) | round(6) }}
         attributes:
           last_ts: "{{ as_timestamp(trigger.now) }}"
-      - name: "Avalon Display Grid Ren kWh"
-        unique_id: avalon_display_grid_ren_kwh
+      - name: "Avalon Display Acc Grid Ren kWh"
+        unique_id: avalon_display_acc_grid_ren_kwh
         unit_of_measurement: "kWh"
         device_class: energy
         state_class: total_increasing
         state: >-
           {% set dt = as_timestamp(trigger.now) - (this.attributes.last_ts | default(0) | float(0)) %}
           {% set dt_h = dt / 3600 if 0 < dt <= max_gap_s else 0 %}
-          {{ ((this.state | float(0)) + dt_h * r_ren) | round(6) }}
+          {% set base = this.state | float(0) if this.state | is_number else states('sensor.avalon_display_grid_ren_kwh') | float(0) %}
+          {{ (base + dt_h * r_ren) | round(6) }}
         attributes:
           last_ts: "{{ as_timestamp(trigger.now) }}"
-      - name: "Avalon Display Grid Other kWh"
-        unique_id: avalon_display_grid_other_kwh
+      - name: "Avalon Display Acc Grid Other kWh"
+        unique_id: avalon_display_acc_grid_other_kwh
         unit_of_measurement: "kWh"
         device_class: energy
         state_class: total_increasing
         state: >-
           {% set dt = as_timestamp(trigger.now) - (this.attributes.last_ts | default(0) | float(0)) %}
           {% set dt_h = dt / 3600 if 0 < dt <= max_gap_s else 0 %}
-          {{ ((this.state | float(0)) + dt_h * r_other) | round(6) }}
+          {% set base = this.state | float(0) if this.state | is_number else states('sensor.avalon_display_grid_other_kwh') | float(0) %}
+          {{ (base + dt_h * r_other) | round(6) }}
         attributes:
           last_ts: "{{ as_timestamp(trigger.now) }}"
-      - name: "Avalon Display Grid Unsplit kWh"
-        unique_id: avalon_display_grid_unsplit_kwh
+      - name: "Avalon Display Acc Grid Unsplit kWh"
+        unique_id: avalon_display_acc_grid_unsplit_kwh
         unit_of_measurement: "kWh"
         device_class: energy
         state_class: total_increasing
         state: >-
           {% set dt = as_timestamp(trigger.now) - (this.attributes.last_ts | default(0) | float(0)) %}
           {% set dt_h = dt / 3600 if 0 < dt <= max_gap_s else 0 %}
-          {{ ((this.state | float(0)) + dt_h * r_unsplit) | round(6) }}
+          {% set base = this.state | float(0) if this.state | is_number else states('sensor.avalon_display_grid_unsplit_kwh') | float(0) %}
+          {{ (base + dt_h * r_unsplit) | round(6) }}
         attributes:
           last_ts: "{{ as_timestamp(trigger.now) }}"
-      - name: "Avalon Display Unattributed kWh"
-        unique_id: avalon_display_unattributed_kwh
+      - name: "Avalon Display Acc Unattributed kWh"
+        unique_id: avalon_display_acc_unattributed_kwh
         unit_of_measurement: "kWh"
         device_class: energy
         state_class: total_increasing
         state: >-
           {% set dt = as_timestamp(trigger.now) - (this.attributes.last_ts | default(0) | float(0)) %}
           {% set dt_h = dt / 3600 if 0 < dt <= max_gap_s else 0 %}
-          {{ ((this.state | float(0)) + dt_h * r_unattr) | round(6) }}
+          {% set base = this.state | float(0) if this.state | is_number else states('sensor.avalon_display_unattributed_kwh') | float(0) %}
+          {{ (base + dt_h * r_unattr) | round(6) }}
         attributes:
           last_ts: "{{ as_timestamp(trigger.now) }}"
-      - name: "Avalon Display Cost Cents"
-        unique_id: avalon_display_cost_cents
+      - name: "Avalon Display Acc Cost Cents"
+        unique_id: avalon_display_acc_cost_cents
         unit_of_measurement: "c"
         state_class: total
         state: >-
           {% set dt = as_timestamp(trigger.now) - (this.attributes.last_ts | default(0) | float(0)) %}
           {% set dt_h = dt / 3600 if 0 < dt <= max_gap_s else 0 %}
-          {{ ((this.state | float(0)) + dt_h * r_cost) | round(6) }}
+          {% set base = this.state | float(0) if this.state | is_number else states('sensor.avalon_display_cost_cents') | float(0) %}
+          {{ (base + dt_h * r_cost) | round(6) }}
         attributes:
           last_ts: "{{ as_timestamp(trigger.now) }}"
-      - name: "Avalon Display Cost Unknown kWh"
-        unique_id: avalon_display_cost_unknown_kwh
+      - name: "Avalon Display Acc Cost Unknown kWh"
+        unique_id: avalon_display_acc_cost_unknown_kwh
         unit_of_measurement: "kWh"
         device_class: energy
         state_class: total_increasing
         state: >-
           {% set dt = as_timestamp(trigger.now) - (this.attributes.last_ts | default(0) | float(0)) %}
           {% set dt_h = dt / 3600 if 0 < dt <= max_gap_s else 0 %}
-          {{ ((this.state | float(0)) + dt_h * r_cost_unknown) | round(6) }}
+          {% set base = this.state | float(0) if this.state | is_number else states('sensor.avalon_display_cost_unknown_kwh') | float(0) %}
+          {{ (base + dt_h * r_cost_unknown) | round(6) }}
         attributes:
           last_ts: "{{ as_timestamp(trigger.now) }}"
+      # The 5-minute window: running sums of this window, plus the last finished window. In memory
+      # only (NOT in the recorder list). State is the window id. Attributes are strings on this HA
+      # version, so every read above converts. n is 30 for a whole window of 10 s ticks.
+      - name: "Avalon Display Acc Window"
+        unique_id: avalon_display_acc_window
+        icon: mdi:timer-sand
+        state: "{{ w_id }}"
+        attributes:
+          sum_w: "{{ (w_watts if w_new else w_sum_w_old + w_watts) | round(3) }}"
+          sum_price: "{{ (w_price if w_new else w_sum_p_old + w_price) | round(4) }}"
+          n: "{{ 1 if w_new else w_n_old + 1 }}"
+          n_price: "{{ w_hasp if w_new else w_np_old + w_hasp }}"
+          closed_win: "{{ w_prev if w_close else this.attributes.get('closed_win', '') }}"
+          closed_n: "{{ w_n_old if w_close else this.attributes.get('closed_n', '') }}"
+          closed_p_w: "{{ ((w_sum_w_old / w_n_old) | round(1)) if w_close else this.attributes.get('closed_p_w', '') }}"
+          closed_price_c: "{{ (((w_sum_p_old / w_np_old) | round(4)) if w_np_old > 0 else '') if w_close else this.attributes.get('closed_price_c', '') }}"
+          closed_n_price: "{{ w_np_old if w_close else this.attributes.get('closed_n_price', '') }}"
       # P16 (spec item 7 as amended 12:28, plus Elon 13:17 item 2): why the card says "not measured",
       # without a log dive. One recorder line (docs/avalon_display_recorder_lines.yaml).
       # Precedence: not_garage > powerwall_stale > disagree > ok. The balance is NOT a state any
@@ -411,3 +460,113 @@ template:
           share_solar: "{{ (sh_s | round(4)) if attributed else '' }}"
           share_battery: "{{ (sh_b | round(4)) if attributed else '' }}"
           share_grid: "{{ (sh_g | round(4)) if attributed else '' }}"
+
+  # The counters the card reads: each is a copy of its accumulator, taken every 5 minutes at 5 s
+  # past the minute (so the 10 s tick at :00 has landed first). Same ids, units and state_class
+  # as before. No last_ts attribute: it changed every tick and wrote a row each time.
+  - triggers:
+      - trigger: time_pattern
+        minutes: "/5"
+        seconds: "5"
+    sensor:
+
+      - name: "Avalon Display kWh"
+        unique_id: avalon_display_kwh
+        unit_of_measurement: "kWh"
+        device_class: energy
+        state_class: total_increasing
+        state: >-
+          {% set a = states('sensor.avalon_display_acc_kwh') %}
+          {{ a if a | is_number else this.state }}
+
+      - name: "Avalon Display Hours"
+        unique_id: avalon_display_hours
+        unit_of_measurement: "h"
+        device_class: duration
+        state_class: total_increasing
+        state: >-
+          {% set a = states('sensor.avalon_display_acc_hours') %}
+          {{ a if a | is_number else this.state }}
+
+      - name: "Avalon Display Heat kWh"
+        unique_id: avalon_display_heat_kwh
+        unit_of_measurement: "kWh"
+        device_class: energy
+        state_class: total_increasing
+        state: >-
+          {% set a = states('sensor.avalon_display_acc_heat_kwh') %}
+          {{ a if a | is_number else this.state }}
+
+      - name: "Avalon Display Solar kWh"
+        unique_id: avalon_display_solar_kwh
+        unit_of_measurement: "kWh"
+        device_class: energy
+        state_class: total_increasing
+        # P16: the Powerwall solar share of the miner. 0 while garage is not attributed, and 0 in
+        # the bedroom (all grid there, as P2).
+        state: >-
+          {% set a = states('sensor.avalon_display_acc_solar_kwh') %}
+          {{ a if a | is_number else this.state }}
+
+      - name: "Avalon Display Battery kWh"
+        unique_id: avalon_display_battery_kwh
+        unit_of_measurement: "kWh"
+        device_class: energy
+        state_class: total_increasing
+        # P16: the battery's share while it is discharging. 0 while charging (a minus B has no share).
+        state: >-
+          {% set a = states('sensor.avalon_display_acc_battery_kwh') %}
+          {{ a if a | is_number else this.state }}
+
+      - name: "Avalon Display Grid Ren kWh"
+        unique_id: avalon_display_grid_ren_kwh
+        unit_of_measurement: "kWh"
+        device_class: energy
+        state_class: total_increasing
+        state: >-
+          {% set a = states('sensor.avalon_display_acc_grid_ren_kwh') %}
+          {{ a if a | is_number else this.state }}
+
+      - name: "Avalon Display Grid Other kWh"
+        unique_id: avalon_display_grid_other_kwh
+        unit_of_measurement: "kWh"
+        device_class: energy
+        state_class: total_increasing
+        state: >-
+          {% set a = states('sensor.avalon_display_acc_grid_other_kwh') %}
+          {{ a if a | is_number else this.state }}
+
+      - name: "Avalon Display Grid Unsplit kWh"
+        unique_id: avalon_display_grid_unsplit_kwh
+        unit_of_measurement: "kWh"
+        device_class: energy
+        state_class: total_increasing
+        state: >-
+          {% set a = states('sensor.avalon_display_acc_grid_unsplit_kwh') %}
+          {{ a if a | is_number else this.state }}
+
+      - name: "Avalon Display Unattributed kWh"
+        unique_id: avalon_display_unattributed_kwh
+        unit_of_measurement: "kWh"
+        device_class: energy
+        state_class: total_increasing
+        state: >-
+          {% set a = states('sensor.avalon_display_acc_unattributed_kwh') %}
+          {{ a if a | is_number else this.state }}
+
+      - name: "Avalon Display Cost Cents"
+        unique_id: avalon_display_cost_cents
+        unit_of_measurement: "c"
+        state_class: total
+        state: >-
+          {% set a = states('sensor.avalon_display_acc_cost_cents') %}
+          {{ a if a | is_number else this.state }}
+
+      - name: "Avalon Display Cost Unknown kWh"
+        unique_id: avalon_display_cost_unknown_kwh
+        unit_of_measurement: "kWh"
+        device_class: energy
+        state_class: total_increasing
+        state: >-
+          {% set a = states('sensor.avalon_display_acc_cost_unknown_kwh') %}
+          {{ a if a | is_number else this.state }}
