@@ -401,8 +401,13 @@ def gate_render(doc, now_ts):
 CENTS_BASE = "28450d03fd4ae2dd3a04d16f4a85e96fe3a05837"
 
 
-def ha_bool(v):
-    """HA's `bool` filter - Jinja has no builtin and the chain reads two of them."""
+_MISSING = object()
+
+
+def ha_bool(v, default=_MISSING):
+    """HA's `bool` filter - Jinja has no builtin and the chain reads two of them.
+
+    `bool(false)` passes a default, returned when the value does not parse."""
     if isinstance(v, bool):
         return v
     if isinstance(v, str):
@@ -411,6 +416,8 @@ def ha_bool(v):
             return True
         if s in ("false", "no", "off", "disable", "0", ""):
             return False
+    if default is not _MISSING:
+        return default
     return bool(v)
 
 

@@ -20,6 +20,9 @@ CLIENT_ID = BASE + "/"
 WORK = os.path.join(tempfile.gettempdir(), "avalon_p12_work")
 TOKFILE = os.path.join(WORK, "tokens.json")
 BASE_SHA = "b862707"
+# Test 5 pins the scope of the P12 change itself ("P12: log the readings the decision back-test needs"),
+# so it diffs to that commit, not to HEAD, which carries every later round.
+SCOPE_SHA = "4b2813ea6eb679cdfb9a52e431a08f5bc4dbc9b2"
 BUY, FIT, LOG = "sensor.amber_haberfield_general_forecast", "sensor.amber_haberfield_feed_in_forecast", "sensor.avalon_log_forecast"
 
 
@@ -199,10 +202,10 @@ def tests():
           "state=%s buy_c=%s fit_c=%s" % (s["state"], a.get("buy_c"), a.get("fit_c")))
     check("3 no template error in the log", not bad, "%d lines (mark %d)" % (len(bad), mark))
     # 5. diff scope
-    names = sorted(git("diff", "--name-only", BASE_SHA, "HEAD").split())
+    names = sorted(git("diff", "--name-only", BASE_SHA, SCOPE_SHA).split())
     check("5 diff is the two files plus tests only",
           [n for n in names if not n.startswith("tests/avalon-logging/")] == ["configuration.yaml", "packages/avalon_logging.yaml"], str(names))
-    dl = git("diff", BASE_SHA, "HEAD", "--", "configuration.yaml").splitlines()
+    dl = git("diff", BASE_SHA, SCOPE_SHA, "--", "configuration.yaml").splitlines()
     added = [l for l in dl if l.startswith("+") and not l.startswith("+++")]
     removed = [l for l in dl if l.startswith("-") and not l.startswith("---")]
     nc = [l for l in added if not l[1:].strip().startswith("#")]
