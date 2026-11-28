@@ -183,11 +183,13 @@ def main():
             result["fan_pct"] = int(safe_float(mm.get("FanR", 0)))
 
             # Power — PS array: last value appears to be total watts
-            ps_str = mm.get("PS", "")
-            if ps_str:
-                ps_vals = ps_str.strip().split()
-                if ps_vals:
-                    result["power_w"] = int(safe_float(ps_vals[-1]))
+            # Missing, empty or non-numeric is an error, not 0 W: a real 0 parses.
+            ps_vals = mm.get("PS", "").strip().split()
+            try:
+                ps_total = float(ps_vals[-1])
+            except (IndexError, ValueError):
+                raise ValueError("MM ID0 gave no numeric PS total")
+            result["power_w"] = int(ps_total)
 
             # Frequency
             result["frequency"] = round(safe_float(mm.get("Freq", 0)), 1)

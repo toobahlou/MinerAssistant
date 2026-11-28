@@ -137,6 +137,14 @@ def main():
         door(did, f"{label}: error set, summary still reachable",
              bool(res["error"]) and res["api_reachable"] is True,
              f"error={res['error']!r}")
+    for label, mm in (("no PS[", MM.replace("PS[0 1213 2112 36 760 2110 817] ", "")),
+                      ("empty PS[]", MM.replace("PS[0 1213 2112 36 760 2110 817]", "PS[]")),
+                      ("non-numeric PS[x y abc]", MM.replace("PS[0 1213 2112 36 760 2110 817]", "PS[x y abc]"))):
+        assert mm != MM
+        res, _ = run_script(args.script, [HOST], {"summary": SUMMARY, "stats": {"STATS": [{"MM ID0": mm}]}})
+        door("D7e", f"MM ID0 with {label}: error set, summary still reachable",
+             bool(res["error"]) and "PS total" in res["error"] and res["api_reachable"] is True,
+             f"error={res['error']!r} power_w={res['power_w']}")
     res, _ = run_script(args.script, [HOST], good)
     door("D7d", "healthy poll: error stays None, power read", res["error"] is None and res["power_w"] == 817,
          f"error={res['error']!r} power_w={res['power_w']}")
