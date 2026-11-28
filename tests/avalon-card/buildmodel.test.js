@@ -444,6 +444,28 @@ door('render: dashed grid hour draws a dashed stroke; an unmined hour keeps the 
   assert.strictEqual(rectsOf(noMine, '#f0a030').filter((t) => attr(t, 'width') < 20).length, 0, 'hours 0 = not mined = no coloured bar');
 });
 
+door('render: a negative-price split hour stacks down from the zero line: solar, battery, grid renewable, grid not, no gaps', () => {
+  const m = buildModel(hourInput(FULL, -0.05));
+  assert.strictEqual(m.chart.bars[10].cents, -5, 'hour 10 is -5c');
+  assert.deepStrictEqual(m.chart.bars[10].split.map((s) => s.id), ['solar', 'battery', 'grid_renewable', 'grid_other']);
+  const svg = render(m);
+  const solar = rectsOf(svg, '#f0a030').filter((t) => attr(t, 'width') < 20 && attr(t, 'height') > 3);
+  const batt = rectsOf(svg, '#30e0e8'), ren = rectsOf(svg, '#50dc8c'), oth = rectsOf(svg, '#b4bfd0');
+  const barRect = (list) => list.filter((t) => attr(t, 'x') === attr(solar[0], 'x') && !/rx=/.test(t))[0];
+  const [a, b, c, d] = [solar[0], barRect(batt), barRect(ren), barRect(oth)];
+  assert.ok(a && b && c && d, 'four slice rects in the hour-10 column');
+  const grey = rectsOf(svg, '#566275').filter((t) => Math.abs(attr(t, 'x') - attr(a, 'x')) < 0.01)[0];
+  assert.ok(grey, 'grey price rect in the hour-10 column');
+  const near = (x, y) => Math.abs(x - y) < 0.5;
+  assert.ok(near(attr(a, 'y'), attr(grey, 'y')), 'solar top sits on the zero line (the grey rect top on a negative hour)');
+  assert.ok(attr(a, 'y') < attr(b, 'y') && attr(b, 'y') < attr(c, 'y') && attr(c, 'y') < attr(d, 'y'), 'running down: solar, battery, grid renewable, grid not');
+  assert.ok(near(attr(a, 'y') + attr(a, 'height'), attr(b, 'y')), 'solar meets battery');
+  assert.ok(near(attr(b, 'y') + attr(b, 'height'), attr(c, 'y')), 'battery meets grid renewable');
+  assert.ok(near(attr(c, 'y') + attr(c, 'height'), attr(d, 'y')), 'grid renewable meets grid not');
+  assert.ok(near(attr(d, 'y') + attr(d, 'height'), attr(grey, 'y') + attr(grey, 'height')), 'the last slice ends on the grey rect bottom');
+  assert.ok(Math.abs(attr(a, 'height') / attr(d, 'height') - 4 / 3) < 0.1, 'solar to grid-not height is 4:3');
+});
+
 Promise.all(pending).then(() => {
   console.log('\n' + (doors - failed) + '/' + doors + ' doors green' + (failed ? ', ' + failed + ' FAILED' : ''));
   process.exit(failed ? 1 : 0);
