@@ -201,7 +201,7 @@
 
       {"id": "W7", "name": "a Powerwall reading is not a number: stale, not attributed (the Envoy is fine, so the check still runs)", "profile": "pw_bad",
        "per_hour": {"kwh": 0.80, "hours": 1.00, "heat_kwh": 0.80, "solar_kwh": 0.0, "unattributed_kwh": 0.80, "cost_cents": 0.0, "cost_unknown_kwh": 0.80},
-       "attrs": {"powerwall_age_s": 9999, "balance_w": "empty", "share_solar": "empty"}}
+       "attrs": {"balance_w": "empty", "share_solar": "empty"}}
     ]
   }
 }

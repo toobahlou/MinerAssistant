@@ -302,8 +302,8 @@ def wait_state(want, timeout=900, step=5):
         st, a = src()
         if st != (seen[-1] if seen else None):
             seen.append(st)
-            say("source_state -> %s (envoy_check %s, gap %s W, band %s W, cover %s/%s)"
-                % (st, a.get("envoy_check"), a.get("gap_w"), a.get("band_w"), a.get("solar_cover"), a.get("envoy_cover")))
+            say("source_state -> %s (envoy_check %s, gap %s W, band %s W)"
+                % (st, a.get("envoy_check"), a.get("gap_w"), a.get("band_w")))
         if st == want:
             return True
         time.sleep(step)
@@ -411,8 +411,8 @@ def run():
     # this window cannot run into the disagree transition; the proofs below then use that same wait).
     st, a = src()
     record("W1 state while warming", st == leg["W1"]["state"] and a.get("envoy_check") == leg["W1"]["envoy_check"],
-           "state %s, envoy_check %s, guard %s, cover %s/%s"
-           % (st, a.get("envoy_check"), a.get("guard"), a.get("solar_cover"), a.get("envoy_cover")))
+           "state %s, envoy_check %s, guard %s"
+           % (st, a.get("envoy_check"), a.get("guard")))
     window("W1 warming", leg["W1"]["per_hour"])
     expect_attrs("W1", leg["W1"]["attrs"])
 
