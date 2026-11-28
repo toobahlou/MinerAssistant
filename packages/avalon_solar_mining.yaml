@@ -491,8 +491,10 @@ shell_command:
 # sits on the default-route interface, which is the LAN by construction:
 #   192.168.1.x  -> garage (office LAN)
 #   192.168.22.x -> bedroom (home LAN)
-# A docker/bridge answer (172.30.32.x) matches neither, so the site resolves
-# `unknown` and no start command is composed at all. Read at HA start and hourly.
+# Any other readable address (a docker/bridge 172.30.32.x, a new router's 10.x) matches
+# neither, so the site resolves `unknown` and no start command is composed at all. Only an
+# address that cannot be read at all (no route, command failed) holds the last site.
+# Read at HA start and every minute.
 # `raw_addr` carries the command's raw output so the install window can prove the
 # read on the box before any chain behaviour is trusted.
 command_line:
@@ -698,9 +700,9 @@ template:
   # or a spike entity.
   # =========================================================================
   # `avalon_site` is the fact: which house the box is standing in, from its own
-  # address (see SITE READ above). It holds the last known site — `unknown`
-  # never overwrites a known value — so only a boot with no readable address
-  # and no restored state starts at `unknown`.
+  # address (see SITE READ above). A readable address that is neither house gives
+  # `unknown`. An address that cannot be read at all holds the last known site, so
+  # only a boot with no readable address and no restored state starts at `unknown`.
   #
   # `avalon_site_profile` is the table keyed on that fact:
   #   garage  -> 192.168.1.130, haberfield tariff, no temperature, no heating
@@ -719,9 +721,12 @@ template:
         unique_id: avalon_site
         icon: mdi:home-import-outline
         state: >-
-          {{ 'bedroom' if states('sensor.avalon_host_addr').startswith('192.168.22.')
-             else ('garage' if states('sensor.avalon_host_addr').startswith('192.168.1.')
-             else (this.state if this.state in ['garage', 'bedroom'] else 'unknown')) }}
+          {% set a = states('sensor.avalon_host_addr') -%}
+          {% if a.startswith('192.168.22.') -%}bedroom
+          {%- elif a.startswith('192.168.1.') -%}garage
+          {%- elif a.count('.') == 3 and a.replace('.', '').isdigit() -%}unknown
+          {%- else -%}{{ this.state if this.state in ['garage', 'bedroom'] else 'unknown' }}
+          {%- endif %}
         attributes:
           raw_addr: "{{ states('sensor.avalon_host_addr') }}"
 
