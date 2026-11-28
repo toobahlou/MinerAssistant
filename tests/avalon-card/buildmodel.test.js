@@ -380,6 +380,70 @@ door('power: loadInput reads live states - unavailable/unknown/blank are null, 3
   });
 });
 
+// ---------- 10. silver source bars: each mined hour's bar splits by that hour's own counters
+function hourInput(parts, price) {
+  const counters = {}, pr = {};
+  Object.keys(parts).forEach((k) => { counters[PFX + k] = [{ start: H(25, 10), change: parts[k] }]; });
+  pr['sensor.amber_haberfield_general_price'] = [{ start: H(25, 10), mean: price === undefined ? 0.2 : price }, { start: H(25, 11), mean: 0.2 }];
+  return statsToInput(counters, pr, {}, NOW);
+}
+const FULL = { kwh: 1, hours: 1, solar_kwh: 0.4, battery_kwh: 0.2, grid_ren_kwh: 0.1, grid_other_kwh: 0.3, grid_unsplit_kwh: 0, unattributed_kwh: 0, cost_cents: 20, cost_unknown_kwh: 0 };
+door('bar split: an hour with all sources gets its slices bottom to top, solar, battery, grid renewable, grid not', () => {
+  const b = buildModel(hourInput(FULL)).chart.bars[10];
+  assert.deepStrictEqual(b.split.map((s) => s.id), ['solar', 'battery', 'grid_renewable', 'grid_other']);
+  assert.deepStrictEqual(b.split.map((s) => Math.round(s.share * 100)), [40, 20, 10, 30]);
+  assert.ok(Math.abs(b.split.reduce((t, s) => t + s.share, 0) - 1) < 1e-9);
+});
+door('bar split: an hour with no row, or no kWh, has no split (plain purple, unmined stays grey)', () => {
+  const bars = buildModel(hourInput(FULL)).chart.bars;
+  assert.strictEqual(bars[11].split, null, 'hour with a price and no counters');
+  assert.strictEqual(bars[3].split, null);
+  const z = buildModel(hourInput({ kwh: 0, hours: 1, solar_kwh: 0, battery_kwh: 0, grid_ren_kwh: 0, grid_other_kwh: 0 })).chart.bars[10];
+  assert.strictEqual(z.split, null);
+});
+door('bar split: more than 5% unattributed in the hour = no split; exactly 5% still splits', () => {
+  const over = Object.assign({}, FULL, { unattributed_kwh: 0.06, solar_kwh: 0.34 });
+  assert.strictEqual(buildModel(hourInput(over)).chart.bars[10].split, null);
+  const edge = Object.assign({}, FULL, { unattributed_kwh: 0.05, solar_kwh: 0.35 });
+  assert.ok(buildModel(hourInput(edge)).chart.bars[10].split, '5% sits on the line and splits, as the ring does');
+});
+door('bar split: more than 5% grid unsplit = one dashed grid block after solar and battery', () => {
+  const p = Object.assign({}, FULL, { grid_ren_kwh: 0.05, grid_other_kwh: 0.15, grid_unsplit_kwh: 0.2 });
+  const s = buildModel(hourInput(p)).chart.bars[10].split;
+  assert.deepStrictEqual(s.map((x) => x.id), ['solar', 'battery', 'grid']);
+  assert.strictEqual(s[2].dashed, true);
+  assert.ok(Math.abs(s[2].share - 0.4) < 1e-9);
+});
+door('bar split: a source counter the hour has no row for = no split (never a guessed zero)', () => {
+  const p = Object.assign({}, FULL); delete p.battery_kwh;
+  assert.strictEqual(buildModel(hourInput(p)).chart.bars[10].split, null);
+});
+const rectsOf = (svg, fill) => (svg.match(new RegExp('<rect [^>]*fill="' + fill + '"[^>]*>', 'g')) || []);
+const attr = (tag, a) => parseFloat(new RegExp(' ' + a + '="([-0-9.]+)"').exec(tag)[1]);
+door('render: a split hour draws four stacked rects, solar lowest; silver replaces the old grey; no split draws purple', () => {
+  const svg = render(buildModel(hourInput(FULL)));
+  const solar = rectsOf(svg, '#f0a030').filter((t) => attr(t, 'width') < 20 && attr(t, 'height') > 3);
+  const batt = rectsOf(svg, '#30e0e8'), ren = rectsOf(svg, '#50dc8c'), oth = rectsOf(svg, '#b4bfd0');
+  const barRect = (list) => list.filter((t) => attr(t, 'x') === attr(solar[0], 'x') && !/rx=/.test(t))[0];
+  const [a, b, c, d] = [solar[0], barRect(batt), barRect(ren), barRect(oth)];
+  assert.ok(a && b && c && d, 'four slice rects in the hour-10 column');
+  assert.ok(attr(a, 'y') > attr(b, 'y') && attr(b, 'y') > attr(c, 'y') && attr(c, 'y') > attr(d, 'y'), 'solar sits lowest');
+  assert.ok(Math.abs(attr(a, 'y') + attr(a, 'height') - (attr(d, 'y') + attr(d, 'height') + attr(a, 'height') + attr(b, 'height') + attr(c, 'height'))) < 0.5, 'slices are contiguous');
+  assert.ok(svg.indexOf('#7a8699') === -1, 'old not-renewable grey is gone from the drawn card');
+  const bad = Object.assign({}, FULL, { unattributed_kwh: 0.5 });
+  const cs = {};   // hour 10 is 50% unattributed, but a clean 19 kWh hour keeps the whole day under the 5% line, so the bars still draw
+  Object.keys(bad).forEach((k) => { cs[PFX + k] = [{ start: H(25, 10), change: bad[k] }, { start: H(25, 12), change: { kwh: 19, hours: 1, solar_kwh: 19, cost_cents: 0 }[k] || 0 }]; });
+  const plain = render(buildModel(statsToInput(cs, { 'sensor.amber_haberfield_general_price': [{ start: H(25, 10), mean: 0.2 }, { start: H(25, 12), mean: 0.2 }] }, {}, NOW)));
+  assert.ok(/rx="1.5" fill="#a78bfa"/.test(plain), 'over 5% unattributed draws plain purple');
+});
+door('render: dashed grid hour draws a dashed stroke; an unmined hour keeps the grey price bar only', () => {
+  const p = Object.assign({}, FULL, { grid_ren_kwh: 0.05, grid_other_kwh: 0.15, grid_unsplit_kwh: 0.2 });
+  const svg = render(buildModel(hourInput(p)));
+  assert.ok(/stroke-dasharray="3 2"/.test(svg));
+  const noMine = render(buildModel(hourInput({ kwh: 1, solar_kwh: 1, battery_kwh: 0, grid_ren_kwh: 0, grid_other_kwh: 0 })));
+  assert.strictEqual(rectsOf(noMine, '#f0a030').filter((t) => attr(t, 'width') < 20).length, 0, 'hours 0 = not mined = no coloured bar');
+});
+
 Promise.all(pending).then(() => {
   console.log('\n' + (doors - failed) + '/' + doors + ' doors green' + (failed ? ', ' + failed + ' FAILED' : ''));
   process.exit(failed ? 1 : 0);

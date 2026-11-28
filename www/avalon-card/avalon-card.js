@@ -212,6 +212,41 @@
 
   // ---------------------------------------------------------------- chart
 
+  // One hour's source split, by the ring's rules (analyse), from that hour's own counters.
+  // null = plain purple: no kWh, a source unread, or more than the threshold unattributed.
+  // Slices are shares of the mined part of the bar, bottom to top. More than the threshold of grid kWh
+  // unsplit into renewable and not = one dashed grid block, as the ring draws it.
+  function hourSplit(src, thr) {
+    if (!src) return null;
+    var kwh = num(src.kwh);
+    var solar = num(src.solar_kwh), battery = num(src.battery_kwh);
+    var gridRen = num(src.grid_ren_kwh), gridOther = num(src.grid_other_kwh);
+    var gridUnsplit = orZero(src.grid_unsplit_kwh), unattributed = orZero(src.unattributed_kwh);
+    if (kwh === null || kwh <= 0) return null;
+    if (solar === null || battery === null || gridRen === null || gridOther === null) return null;
+    if (unattributed / kwh > thr) return null;
+    var renMissing = gridUnsplit / kwh > thr;
+    var denom = kwh - unattributed - (renMissing ? 0 : gridUnsplit);
+    if (denom <= 0) return null;
+    var slices = [];
+    function push(id, share, dashed) {
+      if (share > 0) {
+        var s = { id: id, share: share };
+        if (dashed) s.dashed = true;
+        slices.push(s);
+      }
+    }
+    push('solar', solar / denom);
+    push('battery', battery / denom);
+    if (renMissing) {
+      push('grid', (gridRen + gridOther + gridUnsplit) / denom, true);
+    } else {
+      push('grid_renewable', gridRen / denom);
+      push('grid_other', gridOther / denom);
+    }
+    return slices.length ? slices : null;
+  }
+
   function niceRange(cents) {
     var min = Math.min.apply(null, cents), max = Math.max.apply(null, cents);
     var lo = Math.min(-8, Math.floor(min) - 2);
@@ -230,7 +265,7 @@
       var p = src ? num(src.price) : null;
       var cents = p === null ? null : Math.round(p * 100 * 1e4) / 1e4;   // Amber is $/kWh, the model works in cents
       if (cents !== null) priced++;
-      bars.push({ hour: h, cents: cents, mined: src && num(src.mined) !== null ? clamp01(src.mined) : 0 });
+      bars.push({ hour: h, cents: cents, mined: src && num(src.mined) !== null ? clamp01(src.mined) : 0, split: hourSplit(src, cfg.nm_threshold + EPS) });
     }
     var barsOk = priced > 0 && (an.src === 'ok' ? an.priceOk : an.src === 'dash');
 
@@ -336,7 +371,7 @@
   var C = {
     BG: '#0a1224', TEXT: '#e8eef8', DIMC: '#8a9bb4', MUTED: '#566275', HEAD: '#ffffff',
     GREEN: '#5ee08e', PRICE_OFF: '#566275', TRACK: 'rgba(255,255,255,0.06)',
-    SOLAR: '#f0a030', BATT: '#30e0e8', REN: '#50dc8c', NOTREN: '#7a8699', HEAT: '#e83e5c', INNER: '#a78bfa'
+    SOLAR: '#f0a030', BATT: '#30e0e8', REN: '#50dc8c', NOTREN: '#b4bfd0', HEAT: '#e83e5c', INNER: '#a78bfa'
   };
   var CARD_W = 600;
   var CHART_W = CARD_W - 42;
@@ -516,7 +551,20 @@
       });
       if (hi > lo) {
         var xa = X(lo) + gap / 2, xb = X(hi) - gap / 2;
-        o.push('<rect x="' + f1(xa) + '" y="' + f1(y0) + '" width="' + f1(Math.max(xb - xa, 1.5)) + '" height="' + f1(hh) + '" rx="1.5" fill="' + C.INNER + '"/>');
+        var bw = Math.max(xb - xa, 1.5);
+        if (!b.split) {
+          o.push('<rect x="' + f1(xa) + '" y="' + f1(y0) + '" width="' + f1(bw) + '" height="' + f1(hh) + '" rx="1.5" fill="' + C.INNER + '"/>');
+        } else {
+          // the first slice sits on the zero line: bottom-up for a priced hour, top-down for a negative one
+          var neg = b.cents < 0, yAt = neg ? y0 : y1;
+          b.split.forEach(function (s) {
+            var sh = s.share * hh;
+            if (!neg) yAt -= sh;
+            o.push('<rect x="' + f1(xa) + '" y="' + f1(yAt) + '" width="' + f1(bw) + '" height="' + f1(sh) + '" fill="' + SLICE_COLOUR[s.id] + '"' +
+              (s.dashed ? ' fill-opacity=".35" stroke="' + SLICE_COLOUR[s.id] + '" stroke-width="1" stroke-dasharray="3 2"' : '') + '/>');
+            if (neg) yAt += sh;
+          });
+        }
       }
     });
     if (chart.paid !== null) {
@@ -589,6 +637,9 @@
   var COUNTERS = ['kwh', 'hours', 'heat_kwh', 'solar_kwh', 'battery_kwh', 'grid_ren_kwh', 'grid_other_kwh',
                   'grid_unsplit_kwh', 'unattributed_kwh', 'cost_cents', 'cost_unknown_kwh'];
 
+  // The counters an hour's bar splits by source from. Same names the day uses, read per hour.
+  var HOUR_SRC = ['kwh', 'solar_kwh', 'battery_kwh', 'grid_ren_kwh', 'grid_other_kwh', 'grid_unsplit_kwh', 'unattributed_kwh'];
+
   var LOAD_DEFAULTS = {
     entity_prefix: 'sensor.avalon_display_',
     price_entity: 'sensor.amber_haberfield_general_price',
@@ -625,7 +676,11 @@
     var days = [];                                   // Monday first
     for (var i = 0; i < 7; i++) days.push({});
     var todayHours = [];
-    for (var h = 0; h < 24; h++) todayHours.push({ price: null, mined: 0 });
+    for (var h = 0; h < 24; h++) {
+      var hr = { price: null, mined: 0 };
+      HOUR_SRC.forEach(function (n) { hr[n] = null; });      // a counter with no row for the hour is null, never 0
+      todayHours.push(hr);
+    }
     var todayKey = dayKey(now);
 
     COUNTERS.forEach(function (name) {
@@ -638,6 +693,10 @@
         if (idx < 0 || idx > 6) return;
         sumInto(days[idx], name, r.change);
         if (dayKey(d) === todayKey && name === 'hours' && num(r.change) !== null) todayHours[d.getHours()].mined = clamp01(r.change);
+        if (dayKey(d) === todayKey && HOUR_SRC.indexOf(name) >= 0 && num(r.change) !== null) {
+          var slot = todayHours[d.getHours()];
+          slot[name] = (slot[name] === null ? 0 : slot[name]) + r.change;
+        }
       });
     });
 
