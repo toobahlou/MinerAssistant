@@ -570,3 +570,49 @@ template:
         state: >-
           {% set a = states('sensor.avalon_display_acc_cost_unknown_kwh') %}
           {{ a if a | is_number else this.state }}
+
+# =============================================================================
+# THE 5-MINUTE ROW, kept 12 months outside the recorder (Elon 08:12 29/11)
+# =============================================================================
+# Every 5 minutes at :30 (after the copy block at :05) one CSV line goes to notify.avalon_5min:
+#   ts_utc, site, n, power_w_avg, price_c_avg, n_price, then the 11 counters as RUNNING TOTALS.
+# ts_utc is the END of the closed window. kWh for any span = last row minus first row, and a missed
+# row loses no energy. The averages come from the closed_* attributes of sensor.avalon_display_acc_window.
+# The command appends to /config/avalon_5min/YYYY-MM.csv (one file a month, header written once),
+# skips a line whose ts_utc equals the last line's (so a repeat or a late re-run writes nothing twice),
+# and deletes month files not touched for 366 days. The recorder and its purge are not involved.
+command_line:
+  - notify:
+      name: avalon_5min
+      command: >-
+        f=/config/avalon_5min/$(date -u +%Y-%m).csv; mkdir -p /config/avalon_5min;
+        IFS= read -r line; [ -s "$f" ] || echo "ts_utc,site,n,power_w_avg,price_c_avg,n_price,kwh,hours,heat_kwh,solar_kwh,battery_kwh,grid_ren_kwh,grid_other_kwh,grid_unsplit_kwh,unattributed_kwh,cost_cents,cost_unknown_kwh" > "$f";
+        [ "$(tail -n 1 "$f" | cut -d, -f1)" = "${line%%,*}" ] || echo "$line" >> "$f";
+        find /config/avalon_5min -name '20*.csv' -mtime +366 -delete
+      command_timeout: 10
+
+automation:
+  - id: avalon_5min_row
+    alias: "Avalon 5-minute row"
+    triggers:
+      - trigger: time_pattern
+        minutes: "/5"
+        seconds: "30"
+    conditions:
+      - condition: template
+        value_template: "{{ state_attr('sensor.avalon_display_acc_window', 'closed_win') | is_number }}"
+    actions:
+      - action: notify.send_message
+        target:
+          entity_id: notify.avalon_5min
+        data:
+          message: >-
+            {% set w = 'sensor.avalon_display_acc_window' -%}
+            {% set ks = ['kwh', 'hours', 'heat_kwh', 'solar_kwh', 'battery_kwh', 'grid_ren_kwh', 'grid_other_kwh', 'grid_unsplit_kwh', 'unattributed_kwh', 'cost_cents', 'cost_unknown_kwh'] -%}
+            {{ ((state_attr(w, 'closed_win') | int(0) + 1) * 300) | timestamp_custom('%Y-%m-%dT%H:%M:%SZ', false) }},
+            {{- states('sensor.avalon_display_site') }},
+            {{- state_attr(w, 'closed_n') }},
+            {{- state_attr(w, 'closed_p_w') }},
+            {{- state_attr(w, 'closed_price_c') }},
+            {{- state_attr(w, 'closed_n_price') }}
+            {%- for k in ks %},{{ states('sensor.avalon_display_' ~ k) if states('sensor.avalon_display_' ~ k) | is_number else '' }}{% endfor %}
