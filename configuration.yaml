@@ -23,7 +23,7 @@ recorder:
       - sensor.solar_power_3min_average
       - sensor.envoy_122427013356_current_power_production
       - sensor.amber_haberfield_general_price
-      - sensor.amber_price_cached          # v6.4 trigger-based persistent cache
+      - sensor.amber_price_cached          # state template off the site profile's price_entity; holds only a value tagged with the entity in force
       - sensor.amber_price_effective       # v6.4 live-or-cached SSOT
       - sensor.amber_haberfield_general_price_descriptor
       - binary_sensor.amber_haberfield_price_spike
@@ -63,6 +63,7 @@ recorder:
       - sensor.avalon_display_cost_cents
       - sensor.avalon_display_cost_unknown_kwh
       - sensor.avalon_display_site
+      - sensor.avalon_site
       # --- P12: Powerwall (16, every enabled entity) ---
       - sensor.powerwall_192_168_1_123_site_power
       - sensor.powerwall_192_168_1_123_battery_power

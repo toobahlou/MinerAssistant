@@ -793,20 +793,20 @@ template:
   # =========================================================================
   # The price entity is the one the site table names (sensor.avalon_site_profile:
   # garage -> haberfield, bedroom -> Five Dock). The cache holds the last good
-  # reading as state and records when that reading arrived in last_good_ts — from
-  # the source's own last_updated, not the render clock, so a meter that stops
-  # reporting ages out at the 15-min gate instead of reading fresh every minute.
-  # A price from another site is never held: if the site moves to an entity with
-  # no live value, the cache reads unknown rather than the other house's tariff.
+  # reading as state, stamped in last_good_ts from the source's own last_updated
+  # rather than the render clock. Ageing is about the CACHE and starts when the
+  # source reads unavailable/unknown — a meter frozen while still holding a
+  # number is served live by the effective sensor, whatever its stamp. A price
+  # from another site is never held: no live value, the cache reads unknown.
   #
   # Note: we cache the RAW general_price (which is in $/kWh, e.g. 0.17 for
   # 17c). Amber publishes new prices every 5 min, so a 15-min cache window
   # covers up to 3 missed updates — beyond that, prices have probably
   # moved enough that mining decisions on stale data become risky.
   #
-  # The mining_state safety logic uses cache_age_s + tightened thresholds
-  # to bound the risk during the 15-min window. After 15 min, effective
-  # sensor goes unavailable and miner falls to standby.
+  # The mining_state safety logic uses cache_age_s + tightened thresholds; after
+  # the 15-min window the effective sensor reads unknown, not unavailable (it is
+  # numeric-typed), and the miner still falls to standby — both words refused.
   # =========================================================================
   - sensor:
       - name: "Amber Price Cached"
@@ -1342,7 +1342,7 @@ template:
               },
               {
                 'id': 3, 'label': 'Spike NOW or price ≥ ' ~ (price_ceiling * 100) | round(0) | int ~ 'c',
-                'cond': (price | round(1)) ~ 'c · spike: ' ~ ('ON' if spike_now else 'off'),
+                'cond': ((price * 100) | round(1)) ~ 'c · spike: ' ~ ('ON' if spike_now else 'off'),
                 'result_state': 'emergency', 'result_label': 'Standby',
                 'condition': (spike_now or price >= price_ceiling),
                 'disabled': false
@@ -1356,7 +1356,7 @@ template:
               },
               {
                 'id': 5, 'label': 'Price < $0 (negative)',
-                'cond': (price | round(1)) ~ 'c ' ~ ('<' if price < 0 else '≥') ~ ' 0c',
+                'cond': ((price * 100) | round(1)) ~ 'c ' ~ ('<' if price < 0 else '≥') ~ ' 0c',
                 'result_state': 'negative_mining', 'result_label': 'Mining Mode',
                 'condition': (auto and not price_stale and price < 0),
                 'disabled': (not auto)
@@ -1405,14 +1405,14 @@ template:
               },
               {
                 'id': 12, 'label': 'Grid mining (price ≤ ' ~ ((grid_stop if was_active else grid_start) * 100) | round(1) ~ 'c)',
-                'cond': (price | round(1)) ~ 'c vs ' ~ ((grid_stop if was_active else grid_start) * 100) | round(1) ~ 'c BE' if auto else 'mining toggle OFF',
+                'cond': ((price * 100) | round(1)) ~ 'c vs ' ~ ((grid_stop if was_active else grid_start) * 100) | round(1) ~ 'c BE' if auto else 'mining toggle OFF',
                 'result_state': 'grid_mining', 'result_label': 'Mining Mode',
                 'condition': (auto and not price_stale and not spike_forecast and ((was_active and price <= grid_stop) or (not was_active and price <= grid_start)) and heat_sub != 'hot'),
                 'disabled': (not auto)
               },
               {
                 'id': 13, 'label': 'Grid night mode (price ≤ ' ~ ((ngrid_stop if was_active else ngrid_start) * 100) | round(1) ~ 'c)',
-                'cond': (price | round(1)) ~ 'c vs ' ~ ((ngrid_stop if was_active else ngrid_start) * 100) | round(1) ~ 'c night BE' if auto else 'mining toggle OFF',
+                'cond': ((price * 100) | round(1)) ~ 'c vs ' ~ ((ngrid_stop if was_active else ngrid_start) * 100) | round(1) ~ 'c night BE' if auto else 'mining toggle OFF',
                 'result_state': 'night_grid_mining', 'result_label': 'Night Mode',
                 'condition': (auto and not price_stale and not spike_forecast and ((was_active and price <= ngrid_stop) or (not was_active and price <= ngrid_start)) and heat_sub != 'hot'),
                 'disabled': (not auto)

@@ -54,9 +54,18 @@ the trigger confirmed re-armed.
   K7  static                       cache and shutdown-trigger text carry no
                                    entity_id and no haberfield; package-wide
                                    amber_haberfield hits = 4, matched by content
+  L1  cent labels                  the shipped state machine rendered at a fixed
+                                   fixture: price 0.1664236 -> '16.6c' on rows
+                                   3, 12 and 13; -0.02 -> '-2.0c' on row 5; the
+                                   left side of 12/13 is in the same unit as the
+                                   threshold printed beside it
+  L2  the labels are inert         the SAME fixture through
+                                   git 28450d03:<package> and the round's file ->
+                                   identical firing_id, active_state and per-row
+                                   condition booleans
 
   python tests/avalon-bedroom-tariff/bedroom_tariff_door.py
-  python tests/avalon-bedroom-tariff/bedroom_tariff_door.py --static   # K7 only
+  python tests/avalon-bedroom-tariff/bedroom_tariff_door.py --static   # static cases: K7, L1, L2
 
 Exit 0 only when every case passes. The container and volume are removed in
 the same run, green or red.
@@ -384,6 +393,122 @@ def gate_render(doc, now_ts):
         )
         out[label] = env.from_string(eff["state"]).render().strip()
     return out
+
+
+# --------------------------------------------------------------------------
+# L1/L2: the chain's labels, rendered from the shipped state machine
+# --------------------------------------------------------------------------
+CENTS_BASE = "28450d03fd4ae2dd3a04d16f4a85e96fe3a05837"
+
+
+def ha_bool(v):
+    """HA's `bool` filter - Jinja has no builtin and the chain reads two of them."""
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, str):
+        s = v.strip().lower()
+        if s in ("true", "yes", "on", "enable", "1"):
+            return True
+        if s in ("false", "no", "off", "disable", "0", ""):
+            return False
+    return bool(v)
+
+
+def chain_eval(text, price):
+    """Render the shipped `Mining Chain State` eval at one fixed fixture.
+
+    The fixture is the only hand-written input: every row, threshold and label
+    comes out of the text passed in, so the same call serves the round's file
+    and the baseline blob L2 compares against.
+    """
+    doc = yaml.safe_load(text)
+    chain = named(doc, "Mining Chain State")["attributes"]["eval"]
+
+    states_map = {
+        "input_boolean.avalon_auto_mining": "on",
+        "input_boolean.avalon_auto_heating": "on",
+        "input_boolean.avalon_auto_solar": "on",
+        "input_boolean.avalon_boost_now": "off",
+        "sensor.amber_price_effective": price,
+        "sensor.solar_power_3min_average": "1.11",
+        "sensor.mining_breakeven": "22.0",
+        "sensor.mining_breakeven_night": "18.0",
+        "sensor.bedroom_temp_effective": "19.5",
+        "binary_sensor.amber_spike_forecast_12hr": "off",
+        "sensor.mining_state": "standby_cloud",
+    }
+    attrs_map = {
+        "sensor.amber_price_effective": {"is_stale": False},
+        "sensor.avalon_site_profile": {
+            "read_temperature": True, "allow_heating": True,
+            "price_entity": GARAGE_PRICE, "spike_entity": GARAGE_SPIKE},
+        "binary_sensor.heating_conditions_met": {"heating_mode": "off"},
+        "sun.sun": {"elevation": 30},
+        "sensor.avalon_miner_stats": {
+            "power_w": 0, "api_reachable": True, "error": "", "work_mode": 2},
+    }
+
+    env = Environment(keep_trailing_newline=True)
+    env.filters["bool"] = ha_bool
+    env.filters["combine"] = lambda d, other: {**d, **other}
+    env.globals.update(
+        states=lambda e, default="unknown": states_map.get(e, default),
+        state_attr=lambda e, a, default=None: attrs_map.get(e, {}).get(a, default),
+        is_state=lambda e, v: states_map.get(e) == v,
+    )
+    return json.loads(env.from_string(chain).render().strip())
+
+
+def blob_at(sha, path):
+    """The file as it shipped at `sha`, or (None, why) - never a copy."""
+    out = subprocess.run(["git", "-C", ROOT, "show", "{}:{}".format(sha, path)],
+                         capture_output=True, text=True)
+    if out.returncode != 0:
+        return None, out.stderr.strip()[-200:]
+    return out.stdout.replace("\r\n", "\n"), None
+
+
+def label_cases(text):
+    """L1: the four cond strings at fixed prices. L2: the labels are inert."""
+    cheap = chain_eval(text, "0.1664236")
+    rows = {r["id"]: r for r in cheap["rows"]}
+    neg = {r["id"]: r for r in chain_eval(text, "-0.02")["rows"]}
+
+    want = {3: "16.6c \u00b7 spike: off",
+            12: "16.6c vs 19.8c BE",
+            13: "16.6c vs 16.2c night BE"}
+    got = {i: rows[i]["cond"] for i in want}
+    neg_got = neg[5]["cond"]
+    door("L1", "16.6c on 3/12/13, -2.0c on 5",
+         "{} | {}".format(got[3], neg_got),
+         got == want and neg_got == "-2.0c < 0c",
+         "price 0.1664236 -> id3 {}, id12 {}, id13 {}; price -0.02 -> id5 {}; the "
+         "left side of 12/13 is in the same unit as the threshold printed beside "
+         "it".format(got[3], got[12], got[13], neg_got))
+
+    base_text, why = blob_at(CENTS_BASE, PKG)
+    if base_text is None:
+        ok = False
+        actual = "git show {} failed".format(CENTS_BASE[:7])
+        detail = ("baseline blob unreadable, so the labels are not proven inert: "
+                  + why)
+    else:
+        base = chain_eval(base_text, "0.1664236")
+        base_cond = [r["condition"] for r in base["rows"]]
+        tip_cond = [r["condition"] for r in cheap["rows"]]
+        same = base_cond == tip_cond
+        ok = (base["firing_id"] == cheap["firing_id"]
+              and base["active_state"] == cheap["active_state"] and same)
+        actual = "{} / {} / {}".format(base["firing_id"], cheap["firing_id"],
+                                       "rows match" if same else "rows differ")
+        detail = ("baseline {} vs tip on the same fixture: firing_id {} / {}, "
+                  "active_state {} / {}, {} rows with {} condition booleans; "
+                  "fired rows {}".format(
+                      CENTS_BASE[:7], base["firing_id"], cheap["firing_id"],
+                      base["active_state"], cheap["active_state"],
+                      len(base["rows"]), "identical" if same else "differing",
+                      [r["id"] for r in base["rows"] if r["condition"]]))
+    door("L2", "same firing_id and condition rows", actual, ok, detail)
 
 
 # --------------------------------------------------------------------------
@@ -751,6 +876,8 @@ def static_cases(text, doc):
          len(hits) == 4 and sorted(kinds) == ["forecast", "profile-price",
                                               "profile-spike", "renewables"],
          "four matched by content, locators quoted from the tip - not carried")
+
+    label_cases(text)
 
 
 def main():
