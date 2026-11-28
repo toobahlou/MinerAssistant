@@ -136,7 +136,10 @@ command_line:
 
   - sensor:
       name: "Avalon Miner Stats"
-      command: "/bin/bash -c 'python3 /config/scripts/avalon_cgminer.py'"
+      # The miner address comes from the site table (argv[1]); empty = site unknown, the
+      # script reports an error and opens no connection.
+      command: >-
+        /bin/bash -c 'python3 /config/scripts/avalon_cgminer.py "{{ state_attr("sensor.avalon_site_profile", "miner_host") or "" }}"'
       value_template: "{{ value_json.hashrate_5m_ths }}"
       unit_of_measurement: "TH/s"
       json_attributes:

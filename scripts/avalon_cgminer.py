@@ -9,10 +9,10 @@ Commands used:
 
 Designed for: Canaan Avalon Mini 3, CGMiner 4.11.1, API 3.7
 
-CONFIG: MINER_IP must match the miner's IP on the local network. If the
-miner has moved networks (DHCP lease change, location move) update this
-constant AND the matching shell_command block in avalon_solar_mining.yaml
-together — they must point at the same address.
+CONFIG: the miner address is argv[1]. The command_line sensor in
+configuration.yaml passes sensor.avalon_site_profile `miner_host`, the same
+table the shell_command verbs read, so the reader and the commands can never
+point at different miners. No argument (site unknown) = error, no connection.
 
 VERSION HISTORY
   v1: initial implementation. Single `online` flag tied to socket-open.
@@ -36,7 +36,6 @@ import socket
 import sys
 from datetime import datetime
 
-MINER_IP = "192.168.1.130"
 MINER_PORT = 4028
 TIMEOUT = 3
 
@@ -47,12 +46,12 @@ TIMEOUT = 3
 ONLINE_POWER_THRESHOLD_W = 50
 
 
-def query_cgminer(command):
+def query_cgminer(host, command):
     """Send a JSON command to CGMiner and return parsed JSON response."""
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         s.settimeout(TIMEOUT)
-        s.connect((MINER_IP, MINER_PORT))
+        s.connect((host, MINER_PORT))
         s.sendall(json.dumps({"command": command}).encode() + b"\n")
 
         # Read all data (response can be large, especially stats)
@@ -99,9 +98,14 @@ def safe_float(val, default=0.0):
 
 
 def main():
+    # argv[1] = miner address from the site table. Empty or missing = site not
+    # known: report an error and open no connection.
+    host = sys.argv[1].strip() if len(sys.argv) > 1 else ""
+
     # Query both endpoints
-    summary_resp = query_cgminer("summary")
-    stats_resp = query_cgminer("stats")
+    no_host = {"error": "no miner host"}
+    summary_resp = query_cgminer(host, "summary") if host else no_host
+    stats_resp = query_cgminer(host, "stats") if host else no_host
 
     result = {
         "hashrate_ths": 0,
