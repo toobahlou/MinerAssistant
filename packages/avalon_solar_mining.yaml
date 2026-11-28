@@ -1296,12 +1296,11 @@ template:
                thresholds, so a 0.25 kW flicker re-armed the miner, and each cycle
                reset the restart counter, keeping the 3-strike alarm silent.
 
-               A 0 W reading is believed only from a healthy poll, and a healthy
-               poll that still reports mining mode at 0 W is a meter fault, not
-               idleness. avalon_cgminer.py prints power_w 0 on every failure, so
-               "power_w says 0" alone cannot be read as "not active": one bad
-               poll would drop row 10 to row 11 and send workmode 2 to a running
-               miner. Anything not believed keeps the previous-state read. #}
+               A 0 W reading is believed only from a healthy poll. avalon_cgminer.py
+               prints power_w 0 on every failure, but it now sets `error` on every
+               one (no host, no summary, no stats / no MM ID0), so "healthy" is
+               api_reachable with no error and nothing else needs guessing.
+               Anything not believed keeps the previous-state read. #}
             {% set prev = states('sensor.mining_state') | default('standby_night') %}
             {% set prev_active = prev in ['solar_mining','solar_spike_guard','solar_night',
                                           'grid_mining','night_grid_mining','negative_mining',
@@ -1310,10 +1309,8 @@ template:
             {% set draw_n = draw_w | float(0) %}
             {% set api_ok = state_attr('sensor.avalon_miner_stats', 'api_reachable') == true
                             and state_attr('sensor.avalon_miner_stats', 'error') in [none, ''] %}
-            {% set work_mode = state_attr('sensor.avalon_miner_stats', 'work_mode') | int(-1) %}
-            {# work_mode 1 = mining, 2 = night, 0 = heating. Only 1 contradicts a 0 W. #}
             {% set reading_believed = draw_w not in [none, 'unavailable', 'unknown']
-                                      and (draw_n > 100 or (api_ok and work_mode != 1)) %}
+                                      and (draw_n > 100 or api_ok) %}
             {% set was_active = (draw_n > 100) if reading_believed else prev_active %}
 
             {# Row 4's own label. Says which of the two hot paths fired: the

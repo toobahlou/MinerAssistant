@@ -432,10 +432,11 @@ def main():
     c13 = run(temp="23.4", heat_sub="off", solar="0.5", draw=0, prev="solar_mining",
               auto_heating=False, api_reachable=True, api_error=None, work_mode=1)
     fid13, state13, _ = fire(c13)
-    d.add("C13", "0 W, healthy poll, mode mining -> meter fault, row 10",
-          fid13 == 10,
-          "expect row 10: healthy poll reporting mining at 0 W cannot be idleness; "
-          "firing_id {} {} (pre leg also reads 10)".format(fid13, state13))
+    d.add("C13", "0 W, healthy poll, mode mining -> believed idle, row 11",
+          fid13 == 11,
+          "expect row 11: the work-mode exception is gone (audit 7, 28/11); a healthy "
+          "poll is api_reachable with no error, and the script now sets error on every "
+          "failure; firing_id {} {}".format(fid13, state13))
 
     c14 = run(temp="23.4", heat_sub="off", solar="0.5", draw=0, prev="solar_mining",
               auto_heating=False, api_reachable=True, api_error=None, work_mode=2)
@@ -448,12 +449,21 @@ def main():
     c15 = run(temp="23.4", heat_sub="off", solar="0.5", draw=0, prev="solar_mining",
               auto_heating=False, api_reachable=True, api_error=None, work_mode=0)
     fid15, state15, _ = fire(c15)
-    d.add("C15", "0 W, healthy poll, mode 0 (heating) -> routing row, blind spot",
+    d.add("C15", "0 W, healthy poll, mode 0 (heating) -> believed idle, row 11",
           fid15 == 11,
-          "RECORDED, NOT DESIRED: mode 0 is also avalon_cgminer.py's default when the "
-          "stats parse never ran, so a stats-only timeout is indistinguishable from an "
-          "idle unit here; firing_id {}. Closes with N1 (script health fields).".format(
+          "expect row 11; the stats-only blind spot is closed by C16; firing_id {}".format(
               fid15))
+
+    # C16 (audit 7): the stats call failed while the summary call worked. The script
+    # now sets error, so the poll is not healthy and the previous state is kept.
+    c16 = run(temp="23.4", heat_sub="off", solar="0.5", draw=0, prev="solar_mining",
+              auto_heating=False, api_reachable=True,
+              api_error="Stats parse error: no MM ID0 in stats reply", work_mode=0)
+    fid16, state16, _ = fire(c16)
+    d.add("C16", "0 W, summary ok, stats failed (error set, mode 0) -> row 10",
+          fid16 == 10,
+          "expect row 10: not a healthy poll, so 0 W is not believed; firing_id {} {}".format(
+              fid16, state16))
 
     code = d.summary()
     print("  DOOR_EXIT={}".format(code))

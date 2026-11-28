@@ -154,6 +154,8 @@ def main():
 
     # --- Parse stats (MM ID0 string) ---
     try:
+        if "error" in stats_resp:
+            raise ValueError(stats_resp["error"])
         stats_list = stats_resp.get("STATS", [])
         mm_string = ""
         for stat in stats_list:
@@ -210,6 +212,8 @@ def main():
                 result["efficiency_wth"] = round(
                     result["power_w"] / result["hashrate_ths"], 2
                 )
+        else:
+            raise ValueError("no MM ID0 in stats reply")
 
     except Exception as e:
         result["error"] = f"Stats parse error: {e}"

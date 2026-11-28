@@ -126,6 +126,21 @@ def main():
          "avalon_cgminer.py" in block and "sensor.avalon_site_profile" in block and "miner_host" in block,
          "command block found" if m else "Avalon Miner Stats block not found")
 
+    # ---- item 7: a stats failure sets error -----------------------------------
+    cases = (
+        ("D7a", "stats call refused (summary ok)", {"summary": SUMMARY, "stats": None}),
+        ("D7b", "stats reply is an error object", {"summary": SUMMARY, "stats": {"error": "boom"}}),
+        ("D7c", "stats reply has no MM ID0", {"summary": SUMMARY, "stats": {"STATS": [{"ID": 1}]}}),
+    )
+    for did, label, replies in cases:
+        res, _ = run_script(args.script, [HOST], replies)
+        door(did, f"{label}: error set, summary still reachable",
+             bool(res["error"]) and res["api_reachable"] is True,
+             f"error={res['error']!r}")
+    res, _ = run_script(args.script, [HOST], good)
+    door("D7d", "healthy poll: error stays None, power read", res["error"] is None and res["power_w"] == 817,
+         f"error={res['error']!r} power_w={res['power_w']}")
+
     failed = RESULTS.count(False)
     print(f"{len(RESULTS)} doors, {failed} failed")
     return 1 if failed else 0
