@@ -90,6 +90,12 @@ def main():
         got = render(tpl, addr, prev)
         door(did, name, got == want, f"addr={addr!r} held={prev!r} got={got!r} want={want!r}")
 
+    # ---- item 2: the address is re-read every minute ------------------------
+    addr = find(pkg, "unique_id", "avalon_host_addr")
+    si = addr.get("scan_interval") if addr else None
+    door("D2a", "Avalon Host Addr scan_interval is 60 s (a local route lookup, no packet)",
+         si == 60, f"scan_interval={si!r}")
+
     failed = RESULTS.count(False)
     print(f"{len(RESULTS)} doors, {failed} failed")
     return 1 if failed else 0

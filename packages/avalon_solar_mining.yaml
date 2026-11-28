@@ -505,7 +505,7 @@ command_line:
       command: >-
         python3 -c 'import socket;s=socket.socket(socket.AF_INET,socket.SOCK_DGRAM);s.connect(("8.8.8.8",53));print(s.getsockname()[0])'
       value_template: "{{ value | trim if value | trim else 'unknown' }}"
-      scan_interval: 3600
+      scan_interval: 60
       command_timeout: 5
 
 
