@@ -285,7 +285,7 @@
       note: null,
       bars: bars,
       paid: paid,
-      paidText: paid === null ? null : 'paid ' + fmtCents(paid),
+      paidText: paid === null ? null : 'average ' + fmtCents(paid),
       lowest: { hour: lowH, cents: lowC, text: 'lowest ' + round(lowC) + 'c' },
       highest: { hour: highH, cents: highC, text: 'highest ' + round(highC) + 'c' },
       lo: range.lo,
@@ -303,7 +303,7 @@
     var kwh = trim1(f.kwh) + ' kWh';
     if (an.src === 'nm') return hrs + ' of mining on ' + kwh + '. Power source and price are not measured yet.';
     if (an.ren === 'missing') {
-      if (an.priceOk) return 'Paid ' + fmtCents(an.paid) + ' a kWh, over ' + hrs + ' of mining.';
+      if (an.priceOk) return 'Average ' + fmtCents(an.paid) + ' a kWh, over ' + hrs + ' of mining.';
       return hrs + ' of mining on ' + kwh + '. Renewable share and price are not measured yet.';
     }
     if (an.priceOk) return an.renewablePct + '% renewable, at ' + fmtCents(an.paid) + ' a kWh, over ' + hrs + ' of mining.';
@@ -535,7 +535,7 @@
   // One bar per hour, height = price. Grey bar for the hour, purple over the part of the hour it mined.
   function barsChart(chart) {
     var w = CHART_W, h = 170;
-    var fr = frame(w, h, chart.lo, chart.hi, chart.ticks, 32, 74, 20, 16);
+    var fr = frame(w, h, chart.lo, chart.hi, chart.ticks, 32, 104, 20, 16);
     var X = fr.X, Y = fr.Y, o = fr.o;
     var gap = 2.0;
     var runs = ranges(chart.bars);
@@ -569,6 +569,7 @@
     });
     if (chart.paid !== null) {
       var y = Y(chart.paid);
+      o.push('<line x1="' + f1(X(0)) + '" y1="' + f1(y) + '" x2="' + f1(X(24) + 6) + '" y2="' + f1(y) + '" stroke="' + C.BG + '" stroke-width="3.5" stroke-dasharray="5 4"/>');
       o.push('<line x1="' + f1(X(0)) + '" y1="' + f1(y) + '" x2="' + f1(X(24) + 6) + '" y2="' + f1(y) + '" stroke="' + C.HEAD + '" stroke-width="1.5" stroke-dasharray="5 4"/>');
       o.push('<text x="' + f1(X(24) + 10) + '" y="' + f1(y + 4.5) + '" font-size="13" font-weight="700" fill="' + C.HEAD + '" style="' + SANS + '">' + esc(chart.paidText) + '</text>');
     }

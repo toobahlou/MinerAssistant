@@ -34,14 +34,14 @@ door('winter: rows, centre, sentence as drawn', () => {
   assert.strictEqual(m.centre.sub, 'avg c/kWh');
   assert.strictEqual(m.sentence, '38% renewable, at 21.5c a kWh, over 6 hours of mining.');
 });
-door('cloudy: paid 6.4c (solar and battery at 0c), 69% renewable', () => {
+door('cloudy: average 6.4c (solar and battery at 0c), 69% renewable', () => {
   const m = buildModel(F.cloudy.input);
   assert.deepStrictEqual(text(m), ['45%', '10%', '14%', '31%', '0%', '7.3 of 24']);
   assert.strictEqual(m.centre.text, '6.4c');
   assert.strictEqual(m.sentence, '69% renewable, at 6.4c a kWh, over 7.3 hours of mining.');
   assert.strictEqual(m.kwhText, '3.1 kWh used');
 });
-door('sunny: paid 0.2c, 97% renewable', () => {
+door('sunny: average 0.2c, 97% renewable', () => {
   const m = buildModel(F.sunny.input);
   assert.deepStrictEqual(text(m), ['90%', '6%', '1%', '3%', '0%', '7.3 of 24']);
   assert.strictEqual(m.centre.text, '0.2c');
@@ -66,7 +66,7 @@ door('bars: Amber $/kWh becomes cents (0.142 $ -> 14.2c) and mined hours sum to 
   const mined = m.chart.bars.reduce((s, b) => s + b.mined, 0);
   assert.ok(Math.abs(mined - 7.3) < 1e-9, 'mined ' + mined);
   assert.strictEqual('hint' in m.chart, false);
-  assert.strictEqual(m.chart.paidText, 'paid 6.4c');
+  assert.strictEqual(m.chart.paidText, 'average 6.4c');
   assert.strictEqual(m.chart.highest.text, 'highest 46c');
   assert.strictEqual(m.chart.lowest.text, 'lowest 11c');
 });
@@ -115,7 +115,7 @@ door('off day: dashes not 0%, "0 of 24", "0 kWh used", centre dash, sentence', (
   assert.strictEqual(m.centre.text, DASH);
   assert.strictEqual(m.sentence, 'The miner did not run today.');
 });
-door('off day: empty solid track (not dashed), no heat arc, no hours arc; price bars grey, no paid level', () => {
+door('off day: empty solid track (not dashed), no heat arc, no hours arc; price bars grey, no average level', () => {
   const m = buildModel(F.off_day.input);
   assert.strictEqual(m.ring.kind, 'off');
   assert.deepStrictEqual(m.ring.slices, []);
@@ -154,20 +154,32 @@ door('renewables % missing: grid rows not measured, solar/battery keep figures, 
   assert.deepStrictEqual(m.ring.slices.map((s) => [s.id, !!s.dashed]), [['solar', false], ['battery', false], ['grid', true]]);
   assert.ok(Math.abs(m.ring.slices[2].to - 1) < 1e-9);
   assert.strictEqual(m.centre.text, '6.4c');                       // price unchanged
-  assert.strictEqual(m.sentence, 'Paid 6.4c a kWh, over 7.3 hours of mining.');
+  assert.strictEqual(m.sentence, 'Average 6.4c a kWh, over 7.3 hours of mining.');
   assert.ok(!/renewable/.test(m.sentence));
 });
-door('negative-price day: centre keeps its minus sign, bars below zero, paid level below zero', () => {
+door('negative-price day: centre keeps its minus sign, bars below zero, average level below zero', () => {
   const m = buildModel(F.negative_price.input);
   assert.strictEqual(m.centre.text, '-2.1c');
   assert.strictEqual(m.chart.paid, -2.1);
-  assert.strictEqual(m.chart.paidText, 'paid -2.1c');
+  assert.strictEqual(m.chart.paidText, 'average -2.1c');
   assert.strictEqual(m.chart.lowest.cents, -6);
   assert.strictEqual(m.chart.lowest.text, 'lowest -6c');
   assert.ok(m.chart.bars.some((b) => b.cents < 0));
   assert.ok(m.chart.lo <= -6, 'axis reaches below the lowest bar: ' + m.chart.lo);
   assert.ok(m.chart.ticks.indexOf(0) >= 0);
   assert.strictEqual(m.sentence, '69% renewable, at -2.1c a kWh, over 7.3 hours of mining.');
+});
+door('render: the average line is white over a navy edge, dashes aligned', () => {
+  const dashed = (svg) => (svg.match(/<line [^>]*stroke-dasharray="5 4"[^>]*>/g) || []);
+  const g = (tag, a) => new RegExp(' ' + a + '="([^"]+)"').exec(tag)[1];
+  const L = dashed(card.render(buildModel(F.cloudy.input)));
+  assert.strictEqual(L.length, 2, 'edge line and white line');
+  assert.strictEqual(g(L[0], 'stroke'), '#0a1224');
+  assert.strictEqual(g(L[0], 'stroke-width'), '3.5');
+  assert.strictEqual(g(L[1], 'stroke'), '#ffffff');
+  assert.strictEqual(g(L[1], 'stroke-width'), '1.5');
+  ['x1', 'y1', 'x2', 'y2', 'stroke-dasharray'].forEach((a) => assert.strictEqual(g(L[0], a), g(L[1], a), a));
+  assert.strictEqual(dashed(card.render(buildModel(F.off_day.input))).length, 0, 'off day draws neither line');
 });
 
 // ---------- 5. mixed day, 5% as a config value
