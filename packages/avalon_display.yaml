@@ -214,15 +214,16 @@ template:
       g_plus: "{{ [g_dz, 0] | max }}"
       pool_kw: "{{ s_plus + b_plus + g_plus }}"
       # ---- fresh or stale (spec item 2) -------------------------------------
-      # Newest last_reported across the four Powerwall entities. An unchanged reading still moves
+      # OLDEST last_reported across the four Powerwall entities: one quiet entity makes the feed
+      # stale (the newest would only trip when all four went quiet). An unchanged reading still moves
       # last_reported, because HA's state machine refreshes it on a state REPORT (core.py), which is
       # what the box's 30 s poll is; the P16 door proves that on the throwaway HA before it is used.
-      pw_newest: >-
+      pw_oldest: >-
         {% if pw_ok %}{{ [states.sensor.powerwall_192_168_1_123_solar_power.last_reported,
                           states.sensor.powerwall_192_168_1_123_battery_power.last_reported,
                           states.sensor.powerwall_192_168_1_123_site_power.last_reported,
-                          states.sensor.powerwall_192_168_1_123_load_power.last_reported] | max | as_timestamp }}{% else %}0{% endif %}
-      pw_stale: "{{ (not pw_ok) or ((now_ts - (pw_newest | float(0))) > stale_s) }}"
+                          states.sensor.powerwall_192_168_1_123_load_power.last_reported] | min | as_timestamp }}{% else %}0{% endif %}
+      pw_stale: "{{ (not pw_ok) or ((now_ts - (pw_oldest | float(0))) > stale_s) }}"
       env_stale: >-
         {% if e_raw | is_number %}{{ (now_ts - (states.sensor.envoy_122427013356_current_power_production.last_reported | as_timestamp)) > stale_s }}{% else %}true{% endif %}
       # ---- the Envoy check: ten-minute means, or it does not run -------------
