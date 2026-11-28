@@ -543,13 +543,14 @@ input_boolean:
     name: "Avalon Auto Heating"
     icon: mdi:fire
     initial: false
-  # v6.1: explicit solar-source toggle. ON at solar sites (Haberfield),
-  # OFF at non-solar sites (Five Dock). Lets the Enphase integration stay
+  # v6.1: explicit solar-source toggle. Lets the Enphase integration stay
   # installed but dormant across location moves — no reinstall churn.
+  # Audit 5: the site table decides it (`solar` in avalon_site_profile), applied by
+  # automation avalon_solar_follows_site at start-up and whenever the site changes.
+  # No `initial:`, so it keeps its last value until the table says otherwise.
   avalon_auto_solar:
     name: "Avalon Auto Solar"
     icon: mdi:solar-power
-    initial: true
   # v6.7: manual heat boost — user-pressable from dashboard. When ON,
   # priority 6 in mining_state forces heating_boost (810W) regardless of
   # the auto thermostat decision. Auto-clears via timer.avalon_boost
@@ -705,9 +706,10 @@ template:
   # only a boot with no readable address and no restored state starts at `unknown`.
   #
   # `avalon_site_profile` is the table keyed on that fact:
-  #   garage  -> 192.168.1.130, haberfield tariff, no temperature, no heating
-  #   bedroom -> 192.168.22.115, Five Dock tariff, temperature, heating
-  #   unknown -> no host, no tariff, no temperature, no heating; the stop verbs
+  #   garage  -> 192.168.1.130, haberfield tariff, no temperature, no heating, solar
+  #   bedroom -> 192.168.22.115, Five Dock tariff, temperature, heating, no solar
+  #   unknown -> no host, no tariff, no temperature, no heating, solar none (the
+  #              solar toggle is left as it is); the stop verbs
   #              still carry both houses, because a stop at the wrong address
   #              costs 3 s and a missed stop costs a miner.
   #
@@ -750,6 +752,9 @@ template:
                else ('binary_sensor.amber_price_spike' if states('sensor.avalon_site') == 'bedroom' else '') }}
           read_temperature: "{{ states('sensor.avalon_site') == 'bedroom' }}"
           allow_heating: "{{ states('sensor.avalon_site') == 'bedroom' }}"
+          solar: >-
+            {{ true if states('sensor.avalon_site') == 'garage'
+               else (false if states('sensor.avalon_site') == 'bedroom' else none) }}
 
   # =========================================================================
   # TRIGGER-BASED CACHE — bedroom temperature (v6.3)
@@ -1750,6 +1755,35 @@ automation:
   #       wake-from-standby (firmware default = on). When the live lcd_onoff
   #       attribute shows the screen is on but the preference is OFF, blank it.
   #       This is what makes "set it off once and forget it" actually hold.
+  # === SOLAR TOGGLE FOLLOWS THE SITE (audit 5) ===
+  # The house table says whether the house has a solar meter (garage yes, bedroom no).
+  # At the bedroom a solar toggle left ON after a restart read an absent meter as a
+  # fault and held the miner idle. An unknown site (`solar` none) changes nothing.
+  - id: avalon_solar_follows_site
+    alias: "Avalon: Solar Toggle Follows Site"
+    mode: restart
+    trigger:
+      - platform: homeassistant
+        event: start
+      - platform: state
+        entity_id: sensor.avalon_site_profile
+    action:
+      - choose:
+          - conditions:
+              - condition: template
+                value_template: "{{ is_state_attr('sensor.avalon_site_profile', 'solar', true) }}"
+            sequence:
+              - service: input_boolean.turn_on
+                target:
+                  entity_id: input_boolean.avalon_auto_solar
+          - conditions:
+              - condition: template
+                value_template: "{{ is_state_attr('sensor.avalon_site_profile', 'solar', false) }}"
+            sequence:
+              - service: input_boolean.turn_off
+                target:
+                  entity_id: input_boolean.avalon_auto_solar
+
   - id: avalon_lcd_apply
     alias: "Avalon: Apply Display Preference"
     mode: single

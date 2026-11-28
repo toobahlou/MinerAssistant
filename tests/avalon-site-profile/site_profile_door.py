@@ -24,6 +24,7 @@ Exit 0 only when every door passes.
 """
 
 import argparse
+import copy
 import json
 import os
 import re
@@ -418,10 +419,18 @@ def docker(*args, check=True):
 def write_probe_config(doc, garage_probe):
     site, prof = site_templates(doc)
     shell = {k: v for k, v in doc["shell_command"].items() if k != "mining_breakeven_fetch"}
+    # The address is driven by hand in this door (set_state). The real command would poll every
+    # 60 s and overwrite it with the container's own bridge address, so park the poll.
+    command_line = copy.deepcopy(doc["command_line"])
+    for entry in command_line:
+        entry["sensor"]["scan_interval"] = 86400
+    solar_auto = [a for a in doc["automation"] if a.get("id") == "avalon_solar_follows_site"]
     cfg = {
         "homeassistant": {"name": "siteprofile-door", "time_zone": "Australia/Sydney"},
         "http": {"server_port": 8123},
-        "command_line": doc["command_line"],
+        "command_line": command_line,
+        "input_boolean": {"avalon_auto_solar": doc["input_boolean"]["avalon_auto_solar"]},
+        "automation": solar_auto,
         "template": [{"sensor": [site, prof]}],
         "shell_command": shell,
     }
@@ -602,6 +611,24 @@ def container_doors(pre_rev):
     foreign = read_site()[0]["state"]
     door("D0c", "a readable foreign address after garage gives unknown, not the held garage",
          foreign == "unknown", "garage, then 172.30.32.1 -> site {!r}".format(foreign))
+
+    # ---- D5: the solar toggle follows the site (audit 5) ------------------
+    def solar_toggle():
+        time.sleep(2.5)
+        return ha.state("input_boolean.avalon_auto_solar").get("state")
+
+    set_addr("192.168.1.137")
+    at_garage = solar_toggle()
+    set_addr("192.168.22.37")
+    at_bedroom = solar_toggle()
+    set_addr("172.30.32.1")
+    at_foreign = solar_toggle()
+    set_addr("192.168.1.137")
+    back_garage = solar_toggle()
+    door("D5", "auto_solar follows the house table: garage on, bedroom off, unknown leaves it",
+         (at_garage, at_bedroom, at_foreign, back_garage) == ("on", "off", "off", "on"),
+         "garage {!r}, bedroom {!r}, foreign {!r}, garage again {!r}".format(
+             at_garage, at_bedroom, at_foreign, back_garage))
 
     # ---- command resolution ---------------------------------------------
     def run_verb(svc, accept=True, refuse=""):
