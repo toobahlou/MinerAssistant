@@ -233,10 +233,9 @@
       bars.push({ hour: h, cents: cents, mined: src && num(src.mined) !== null ? clamp01(src.mined) : 0 });
     }
     var barsOk = priced > 0 && (an.src === 'ok' ? an.priceOk : an.src === 'dash');
-    var hint = 'green = mining';
 
     if (!barsOk) {
-      return { kind: 'strip', hint: 'green = mining', note: null, bars: bars, paid: null, paidText: null, lowest: null, highest: null, lo: null, hi: null, ticks: [] };
+      return { kind: 'strip', note: null, bars: bars, paid: null, paidText: null, lowest: null, highest: null, lo: null, hi: null, ticks: [] };
     }
 
     var cs = [];
@@ -248,7 +247,6 @@
     var paid = an.state === 'off' ? null : Math.round(an.paid * 1e4) / 1e4;
     return {
       kind: 'bars',
-      hint: hint,
       note: null,
       bars: bars,
       paid: paid,
@@ -499,7 +497,7 @@
     return { o: o, X: X, Y: Y };
   }
 
-  // One bar per hour, height = price. Grey bar for the hour, green over the part of the hour it mined.
+  // One bar per hour, height = price. Grey bar for the hour, purple over the part of the hour it mined.
   function barsChart(chart) {
     var w = CHART_W, h = 170;
     var fr = frame(w, h, chart.lo, chart.hi, chart.ticks, 32, 74, 20, 16);
@@ -518,7 +516,7 @@
       });
       if (hi > lo) {
         var xa = X(lo) + gap / 2, xb = X(hi) - gap / 2;
-        o.push('<rect x="' + f1(xa) + '" y="' + f1(y0) + '" width="' + f1(Math.max(xb - xa, 1.5)) + '" height="' + f1(hh) + '" rx="1.5" fill="' + C.GREEN + '"/>');
+        o.push('<rect x="' + f1(xa) + '" y="' + f1(y0) + '" width="' + f1(Math.max(xb - xa, 1.5)) + '" height="' + f1(hh) + '" rx="1.5" fill="' + C.INNER + '"/>');
       }
     });
     if (chart.paid !== null) {
@@ -543,7 +541,7 @@
     var o = ['<svg width="' + w + '" height="' + (h + 20) + '" viewBox="0 0 ' + w + ' ' + (h + 20) + '" role="img">'];
     o.push('<rect x="0" y="0" width="' + w + '" height="' + h + '" rx="6" fill="rgba(255,255,255,0.06)"/>');
     ranges(chart.bars).forEach(function (r) {
-      o.push('<rect x="' + f1(X(r[0])) + '" y="0" width="' + f1(X(r[1]) - X(r[0])) + '" height="' + h + '" rx="6" fill="' + C.GREEN + '"/>');
+      o.push('<rect x="' + f1(X(r[0])) + '" y="0" width="' + f1(X(r[1]) - X(r[0])) + '" height="' + h + '" rx="6" fill="' + C.INNER + '"/>');
     });
     [6, 12, 18].forEach(function (t) {
       o.push('<line x1="' + f1(X(t)) + '" y1="0" x2="' + f1(X(t)) + '" y2="' + h + '" stroke="#0a1224" stroke-opacity=".55"/>');
@@ -575,7 +573,7 @@
     return '<div class="card">' +
       '<div class="hd"><div class="lbl">Mining today</div></div>' +
       '<div class="top"><div class="left">' + keyHtml(model) + '</div>' + donut(200, model.ring, model.centre) + '</div>' +
-      sec('Price today', model.chart.hint, chart) +
+      sec('Price today', '', chart) +
       sec('This week', '', weekHtml(model)) +
       sec('Today', '', '<p class="one">' + esc(model.sentence) + '</p>') +
       '</div>';

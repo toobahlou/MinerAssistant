@@ -65,7 +65,7 @@ door('bars: Amber $/kWh becomes cents (0.142 $ -> 14.2c) and mined hours sum to 
   assert.strictEqual(m.chart.bars[7].cents, 38);
   const mined = m.chart.bars.reduce((s, b) => s + b.mined, 0);
   assert.ok(Math.abs(mined - 7.3) < 1e-9, 'mined ' + mined);
-  assert.strictEqual(m.chart.hint, 'green = mining');
+  assert.strictEqual('hint' in m.chart, false);
   assert.strictEqual(m.chart.paidText, 'paid 6.4c');
   assert.strictEqual(m.chart.highest.text, 'highest 46c');
   assert.strictEqual(m.chart.lowest.text, 'lowest 11c');
@@ -93,7 +93,7 @@ door('not measured: four rows say not measured, heat/hours real, ring dashed, ce
 door('not measured: chart is the plain 24 hour strip, no note', () => {
   const m = buildModel(F.not_measured.input);
   assert.strictEqual(m.chart.kind, 'strip');
-  assert.strictEqual(m.chart.hint, 'green = mining');
+  assert.strictEqual('hint' in m.chart, false);
   assert.strictEqual(m.chart.note, null);
   assert.strictEqual(m.chart.paid, null);
 });
@@ -122,7 +122,7 @@ door('off day: empty solid track (not dashed), no heat arc, no hours arc; price 
   assert.strictEqual(m.ring.heat, 0);
   assert.strictEqual(m.ring.hours, 0);
   assert.strictEqual(m.chart.kind, 'bars');
-  assert.strictEqual(m.chart.hint, 'green = mining');
+  assert.strictEqual('hint' in m.chart, false);
   assert.strictEqual(m.chart.paid, null);
   assert.strictEqual(m.chart.paidText, null);
   assert.ok(m.chart.bars.every((b) => b.mined === 0));
