@@ -407,9 +407,10 @@ def main():
     counts = {i: ids_here.count(i) for i in E6_IDS}
     site_raw = cfg_text.count("sensor.avalon_display_site_raw")
     plug = cfg_text.count("smart_wi_fi_plug")
-    ok11 = (len(include) == 75 and all(v == 1 for v in counts.values())
+    ok11 = (len(include) == 76 and "sensor.avalon_site" in ids_here
+            and all(v == 1 for v in counts.values())
             and site_raw == 0 and plug == 0)
-    detail11 = ("expect 75 include lines, each E6 id once, site_raw/plug 0: got {} lines; "
+    detail11 = ("expect 76 include lines (75 + sensor.avalon_site, eb75757), each E6 id once, site_raw/plug 0: got {} lines; "
                 "id counts {}; site_raw {}; plug {}").format(
                     len(include), {k.split(".")[-1]: v for k, v in counts.items()},
                     site_raw, plug)

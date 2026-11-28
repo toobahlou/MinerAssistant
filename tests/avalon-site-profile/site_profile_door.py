@@ -263,6 +263,11 @@ def chain_doors(pre_rev):
     print("   unknown profile: {}".format(unknown))
     print()
 
+    # eb75757 (C7, between the pinned pre rev and 5b69a3c) scaled the price in the
+    # four cond strings of rows 3, 5, 12, 13 to cents. That is the only text it
+    # moved in those rows, so only their cond field is allowed to differ here.
+    C7_COND_ROWS = (3, 5, 12, 13)
+
     # ---- D1 garage no-op -------------------------------------------------
     # Neutral input set: room not hot, so main's row 4 is already false and the
     # only permitted delta is row 4's own refusal. A hot set follows, where the
@@ -274,7 +279,9 @@ def chain_doors(pre_rev):
     pre_rows, post_rows = rows_by_id(pre), rows_by_id(post)
     same, diffs = [], []
     for rid in [1, 2, 3, 5, 9, 10, 11, 12, 13, 14, 15]:
-        if pre_rows[rid] == post_rows[rid]:
+        strip = (lambda row: {k: v for k, v in row.items() if k != "cond"}
+                 if rid in C7_COND_ROWS else row)
+        if strip(pre_rows[rid]) == strip(post_rows[rid]):
             same.append(rid)
         else:
             diffs.append(rid)
@@ -297,6 +304,8 @@ def chain_doors(pre_rev):
         if rid == 4:
             continue
         for key in ("condition", "result_state", "label", "cond"):
+            if key == "cond" and rid in C7_COND_ROWS:
+                continue
             if ph[rid][key] != qh[rid][key]:
                 moved.append((rid, key))
     door("D1b", "garage (24.0C, thermostat hot): row 4 is the only row whose decision "
