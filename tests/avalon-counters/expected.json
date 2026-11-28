@@ -1,5 +1,5 @@
 {
-  "_p15_note": "P15 C2 re-pin (27/11): the site is no longer a hand selector. It is the HELD site (sensor.avalon_display_site), here forced by the harness with the probe stood in. Cost counts at the PRICE SITE: garage is costed at the Haberfield price, bedroom has no price feed (Five Dock not wired) so bedroom kWh go to Cost not known, unknown site likewise. Cases 1, 5, 7, 8 (bedroom) flip cost_cents -> cost_unknown_kwh. Case 2 moves to garage so the negative-price path is still exercised. SUPERSEDED IN PART by _p16_note: cases 2, 6 phase 2 and 9 are re-pinned again, and site-door S1 with them. Case 6 phase 2 (garage) now costs. Case 4 site Not set -> unknown, same numbers. Cases 9, 10 are new. The 5-minute hold and the probe itself are proved by site_door.py, on the real clock.",
+  "_p15_note": "P15 C2 re-pin (27/11): the site is no longer a hand selector. It is the HELD site (sensor.avalon_display_site), here forced by the harness with sensor.avalon_site stood in. Cost counts at the PRICE SITE: garage is costed at the Haberfield price, bedroom has no price feed (Five Dock not wired) so bedroom kWh go to Cost not known, unknown site likewise. Cases 1, 5, 7, 8 (bedroom) flip cost_cents -> cost_unknown_kwh. Case 2 moves to garage so the negative-price path is still exercised. SUPERSEDED IN PART by _p16_note: cases 2, 6 phase 2 and 9 are re-pinned again, and site-door S1 with them. Case 6 phase 2 (garage) now costs. Case 4 site Not set -> unknown, same numbers. Cases 9, 10 are new. The 5-minute hold and the probe itself are proved by site_door.py, on the real clock.",
   "_note": "Expected values, written BEFORE the first run. per_hour = how much each counter must grow per hour of that phase (kWh, hours, cents). The harness scales by the phase length. Counters not listed must not move.",
   "window_s": 60,
   "tick_s": 10,
@@ -44,19 +44,19 @@
        "per_hour": {"kwh": 0.80, "hours": 1.00, "heat_kwh": 0.80, "unattributed_kwh": 0.80, "cost_unknown_kwh": 0.80}}]}
   ],
   "site_door": {
-    "_note": "Written BEFORE the first run of site_door.py (real clock, shipped package unmodified, probe live against stand-ins at 192.168.1.130:4028 and 192.168.22.115:4028). hold_s 300. A switch is the moment a stand-in starts or stops. Before-checks at 240 s, after-checks at 345 s (probe poll up to 14 s + hold 300 s + one 10 s tick).",
+    "_note": "Written BEFORE the first run of site_door.py (real clock, shipped package unmodified, sensor.avalon_site stood in from input_select.test_site; audit 4, 28/11, replaced the cgminer probe). hold_s 300. A switch is the moment test_site changes. Before-checks at 240 s, after-checks at 345 s (hold 300 s + one 10 s tick + margin).",
     "power_w": 800, "price": 0.20, "renewables": 40, "before_s": 240, "after_s": 345, "window_s": 60,
     "steps": [
-      {"id": "S0", "do": "first boot, no stand-in answering", "expect_site": "unknown", "per_hour": {"kwh": 0.80, "hours": 1.00, "heat_kwh": 0.80, "unattributed_kwh": 0.80, "cost_unknown_kwh": 0.80}},
-      {"id": "S1", "do": "stand-in on 192.168.1.130 starts", "hold_check": {"before": "unknown", "after": "garage"},
+      {"id": "S0", "do": "first boot, the address reads unknown", "expect_site": "unknown", "per_hour": {"kwh": 0.80, "hours": 1.00, "heat_kwh": 0.80, "unattributed_kwh": 0.80, "cost_unknown_kwh": 0.80}},
+      {"id": "S1", "do": "the box reads a garage address", "hold_check": {"before": "unknown", "after": "garage"},
        "_note": "the switch to garage is NOT attributed here: this config has no Powerwall/Envoy entities, so pw_ok is false and the tick takes the not-attributed path. This leg proves the 5-minute hold, not the garage cost. The costed garage tick is source_door.py W5b (16.0 c per hour).",
        "per_hour": {"kwh": 0.80, "hours": 1.00, "heat_kwh": 0.80, "unattributed_kwh": 0.80, "cost_unknown_kwh": 0.80}},
-      {"id": "S2", "do": "192.168.1.130 goes silent for 60 s, then answers again", "expect_site_throughout": "garage"},
-      {"id": "S3", "do": "192.168.1.130 stops, stand-in on 192.168.22.115 starts", "hold_check": {"before": "garage", "after": "bedroom"},
+      {"id": "S2", "do": "the address reads unknown for 60 s, then garage again", "expect_site_throughout": "garage"},
+      {"id": "S3", "do": "the box reads a home address", "hold_check": {"before": "garage", "after": "bedroom"},
        "per_hour": {"kwh": 0.80, "hours": 1.00, "heat_kwh": 0.80, "grid_ren_kwh": 0.32, "grid_other_kwh": 0.48, "cost_unknown_kwh": 0.80}},
       {"id": "S4", "do": "HA container restarted while bedroom is held", "expect_site_after_restart": "bedroom"},
-      {"id": "S5", "do": "both stand-ins answer for 60 s", "expect_site_throughout": "bedroom", "_note": "both answering = unknown raw, but 60 s is under the hold"},
-      {"id": "S6", "do": "22.115 stops, nothing answers", "hold_check": {"before": "bedroom", "after": "unknown"},
+      {"id": "S5", "do": "a foreign address (unknown) for 60 s, then the home address again", "expect_site_throughout": "bedroom", "_note": "a foreign readable address = unknown raw, but 60 s is under the hold"},
+      {"id": "S6", "do": "the address reads unknown and stays there", "hold_check": {"before": "bedroom", "after": "unknown"},
        "per_hour": {"kwh": 0.80, "hours": 1.00, "heat_kwh": 0.80, "unattributed_kwh": 0.80, "cost_unknown_kwh": 0.80}}
     ]
   },
@@ -149,7 +149,7 @@
   },
 
   "source_door": {
-    "_note": "Written BEFORE the first run of source_door.py. Real clock, throwaway HA, the SHIPPED package with the command_line site probe cut out (the held site is forced to garage, as run_tests.py does) and stand-ins for the four Powerwall sensors and the Envoy: template sensors on a 10 s time_pattern reading input_text helpers, so an UNCHANGED value still re-reports. window_s 60. Per_hour is the counter's growth per hour at that profile (the same arithmetic as source_check, shares of the 0.8 kW miner). attrs are sensor.avalon_display_source_state's attributes; \"empty\" means the attribute must be an empty string (not run / not attributed).",
+    "_note": "Written BEFORE the first run of source_door.py. Real clock, throwaway HA, the SHIPPED package with sensor.avalon_site stood in (the held site is forced to garage, as run_tests.py does) and stand-ins for the four Powerwall sensors and the Envoy: template sensors on a 10 s time_pattern reading input_text helpers, so an UNCHANGED value still re-reports. window_s 60. Per_hour is the counter's growth per hour at that profile (the same arithmetic as source_check, shares of the 0.8 kW miner). attrs are sensor.avalon_display_source_state's attributes; \"empty\" means the attribute must be an empty string (not run / not attributed).",
     "_cost_note": "COST PINS (Elon 13:39 requirements point). One rule: a tick is costed at (grid slice kWh) x price, solar and battery at 0 c. W4 is the discriminating pin: grid 0.018017 + 0.027025 = 0.045042 kWh x 20 c = 0.900838 c, while solar 0.754958 kWh and battery 0.0 kWh add nothing - if solar were costed the same hour would read 16.0 c. W5 is grid only at -$0.05: 0.80 kWh x -5 c = -4.0 c. W5b is the plain garage case (Elon's add): grid only, 0.80 kWh, $0.20, attributed, 0.80 x 20 = 16.0 c per hour - the number Todd's card reads every day, and what window case 9 used to prove before the sources existed. All three are per-hour numbers written here BEFORE the first run.",
     "window_s": 60,
     "renewables": 40,

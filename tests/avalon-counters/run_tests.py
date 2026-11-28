@@ -46,18 +46,9 @@ def sh_rc(args, input=None):
 
 
 # ------------------------------------------------------------------ config + container
-def cut_probe(src):
-    """The one transformation build_config applies to the shipped package when the probe is not live.
-
-    source_door.py's hash bar needs the same text to compare against, so the cut lives here and nowhere
-    else: a bar that hashes the SHIPPED file against a container running the CUT file can never pass."""
-    return re.sub(r"(?m)^command_line:\r?\n(?:[ \t].*\r?\n|\r?\n)*", "", src)
-
-
-def build_config(probe_live=False, sources=False):
-    """probe_live=False (the eight-plus-two window tests): the package copy has its command_line probe block cut out and
-    a stand-in raw-site sensor takes its place, so the harness can force the held site. probe_live=True (site_door.py):
-    the shipped package goes in byte for byte and the probe runs against real stand-in servers.
+def build_config(sources=False):
+    """The shipped package goes in byte for byte. A stand-in sensor.avalon_site (the box's own address, which the real
+    one derives from the network and the package here only reads) lets the harness force the site.
     sources=True (source_door.py) adds stand-ins for the four Powerwall sensors and the Envoy: the window tests run
     without them on purpose, so their garage cases prove the not-attributed path deterministically."""
     d = os.path.join(WORK, "config")
@@ -75,27 +66,18 @@ def build_config(probe_live=False, sources=False):
     cfg = cfg.replace("#RECORDER_ENTITIES#", "\n".join("      - " + e for e in lines))
     open(os.path.join(d, "configuration.yaml"), "w", encoding="utf-8", newline="\n").write(cfg)
     shutil.copy(os.path.join(HERE, "config", "standins.yaml"), os.path.join(d, "packages", "standins.yaml"))
-    if not probe_live:
-        shutil.copy(os.path.join(HERE, "config", "standins_site.yaml"), os.path.join(d, "packages", "standins_site.yaml"))
+    shutil.copy(os.path.join(HERE, "config", "standins_site.yaml"), os.path.join(d, "packages", "standins_site.yaml"))
     if sources:
         shutil.copy(os.path.join(HERE, "config", "standins_sources.yaml"), os.path.join(d, "packages", "standins_sources.yaml"))
     pkg = os.path.join(REPO, "packages", "avalon_display.yaml")
     if os.path.exists(pkg):
-        if probe_live:
-            shutil.copy(pkg, os.path.join(d, "packages", "avalon_display.yaml"))
-        else:
-            src = open(pkg, "rb").read().decode()
-            # Cut the PROBE BLOCK only: the command_line line plus the indented/blank lines after it, stopping at
-            # the next top-level key. A cut to the next `^template:` also ate the statistics `sensor:` block that sits
-            # between the probe and `template:` after P15+P16, so the two means never existed in the test config and
-            # the Envoy check could never run.
-            cut = cut_probe(src)
-            bare = re.sub(r"(?m)^\s*#.*$", "", cut)
-            assert cut != src and "command_line" not in bare, "probe block not cut cleanly"
-            assert "sensor.avalon_display_site_raw" in bare, "the cut took the held-site template's raw input with it"
-            for eid in ("avalon_pw_solar_10m_mean", "avalon_envoy_solar_10m_mean"):
-                assert eid in bare, "the cut took the statistics sensor %s with it" % eid
-            open(os.path.join(d, "packages", "avalon_display.yaml"), "wb").write(cut.encode())
+        src = open(pkg, "rb").read().decode()
+        bare = re.sub(r"(?m)^\s*#.*$", "", src)
+        assert "command_line" not in bare, "the package must not run a command: the site is read, not probed"
+        assert "sensor.avalon_site'" in bare, "the held-site template does not read sensor.avalon_site"
+        for eid in ("avalon_pw_solar_10m_mean", "avalon_envoy_solar_10m_mean"):
+            assert eid in bare, "the package lost the statistics sensor %s" % eid
+        shutil.copy(pkg, os.path.join(d, "packages", "avalon_display.yaml"))
     for f in ("customize.yaml",):
         open(os.path.join(d, f), "w").close()
     return d
@@ -213,7 +195,7 @@ def set_inputs(s):
             eid = {"heat": "input_boolean.test_heat", "price_ok": "input_boolean.test_price_ok", "renew_ok": "input_boolean.test_renew_ok"}[k]
             api("POST", "services/input_boolean/turn_%s" % ("on" if v else "off"), {"entity_id": eid})
         elif k == "site":
-            # The probe is stood in by input_select.test_site. The HELD site is forced to the same value, so a window test
+            # sensor.avalon_site is stood in by input_select.test_site. The HELD site is forced to the same value, so a window test
             # starts from a settled site. site_door.py proves the 5-minute hold itself, on the real clock.
             api("POST", "services/input_select/select_option", {"entity_id": "input_select.test_site", "option": v})
             api("POST", "states/sensor.avalon_display_site", {"state": v, "attributes": {"pending": v, "pending_since": 0, "icon": "mdi:map-marker",

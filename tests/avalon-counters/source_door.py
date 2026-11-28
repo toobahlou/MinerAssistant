@@ -2,8 +2,7 @@
 
     python -I tests/avalon-counters/source_door.py      up, run every leg on the real clock (about 19 min), then remove everything
 
-Runs the SHIPPED package (the command_line site probe is cut out exactly as run_tests.py cuts it,
-and the held site is forced to garage) against stand-ins for the four Powerwall sensors and the
+Runs the SHIPPED package byte for byte (sensor.avalon_site is stood in, and the held site is forced to garage) against stand-ins for the four Powerwall sensors and the
 Envoy (config/standins_sources.yaml). Expected values live in expected.json under "source_door",
 written before the first run.
 
@@ -395,20 +394,11 @@ def restart_leg():
 
 
 def hash_bar():
-    """The container must run THIS tree's package, minus exactly the probe block build_config cuts.
-
-    The earlier version compared the container's (cut) file against the shipped file, so it could never
-    pass: two different texts by construction. The bar is the cut text, and separately the proof that the
-    cut removed the command_line probe and nothing else."""
+    """The container must run THIS tree's package, byte for byte (line endings aside)."""
     inside = rt.sh(["docker", "exec", HA, "cat", "/config/packages/avalon_display.yaml"]).replace("\r\n", "\n")
     shipped = open(os.path.join(rt.REPO, "packages", "avalon_display.yaml"), encoding="utf-8").read().replace("\r\n", "\n")
-    cut = rt.cut_probe(shipped)
-    a, b = hashlib.sha256(inside.encode()).hexdigest(), hashlib.sha256(cut.encode()).hexdigest()
-    trimmed = len(shipped.splitlines()) - len(cut.splitlines())
-    clean = "command_line" not in re.sub(r"(?m)^\s*#.*$", "", cut)
-    record("package the container runs is this tree's, minus the probe block", a == b and clean,
-           "container sha256 %s, shipped-minus-probe %s, %d lines cut, no command_line left: %s"
-           % (a, b, trimmed, clean))
+    a, b = hashlib.sha256(inside.encode()).hexdigest(), hashlib.sha256(shipped.encode()).hexdigest()
+    record("package the container runs is this tree's", a == b, "container sha256 %s, shipped %s" % (a, b))
 
 
 def run():

@@ -1,5 +1,5 @@
-# TEST ONLY. Stands in for the package's command_line site probe in the window tests (run_tests.py).
-# Not loaded by site_door.py, which runs the real probe against real stand-in servers.
+# TEST ONLY. Stands in for sensor.avalon_site (the box's own address, defined in avalon_solar_mining.yaml, which is not
+# loaded here) so the harness can force the site the held-site template reads. Lives under tests/, never in the package.
 input_select:
   test_site:
     name: test raw site
@@ -7,6 +7,6 @@ input_select:
     initial: bedroom
 template:
   - sensor:
-      - name: "Avalon Display Site Raw"
-        unique_id: avalon_display_site_raw
+      - name: "Avalon Site"
+        unique_id: avalon_site
         state: "{{ states('input_select.test_site') }}"

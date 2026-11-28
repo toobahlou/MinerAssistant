@@ -15,8 +15,8 @@
 #                                          it also needs the heating window, the price cap and
 #                                          fresh data (see packages/avalon_solar_mining.yaml,
 #                                          binary_sensor heating_conditions_met). Flagged for ruling.
-#   sensor.avalon_display_site             HELD site (garage / bedroom / unknown), made below from a
-#                                          read-only probe of the miner. Nobody sets it by hand.
+#   sensor.avalon_display_site             HELD site (garage / bedroom / unknown), made below from
+#                                          sensor.avalon_site (the box's own address). Nobody sets it by hand.
 #   garage sources (P16): sensor.powerwall_192_168_1_123_{solar,battery,site,load}_power and
 #                                          sensor.envoy_122427013356_current_power_production.
 #
@@ -27,10 +27,11 @@
 #   counted in full, so a restart that returns inside it is billed. Nothing is ever added twice.
 #   Totals are restored by HA on restart.
 #
-# Where the miner is: the network decides (Todd, 27/11). The probe below asks the miner's own
-# cgminer API for `version` (read-only, port 4028) at each address. It answers on 192.168.1.x =
-# garage, on 192.168.22.x = bedroom, on neither or on both = unknown. A new answer must stand for
-# hold_s (5 minutes) before the held site takes it. First boot is unknown. No default, no selector.
+# Where the miner is: the network decides (Todd, 27/11), and there is ONE answer to it:
+# sensor.avalon_site, the box's own address (packages/avalon_solar_mining.yaml, SITE READ). The
+# control path and this card read the same fact, so they cannot disagree. Nothing here talks to
+# a miner. A new answer must stand for hold_s (5 minutes) before the held site takes it. First
+# boot is unknown. No default, no selector.
 #
 # Attribution (spec section 3.3), by held site:
 #   bedroom  = all grid. Grid is split by renewables %. If renewables % cannot be read, that
@@ -39,9 +40,11 @@
 #              the Powerwall is stale, while the Envoy check disagrees, while the miner is above
 #              the load it is metered with, or when there is no supply to take a share of.
 #   unknown  = Not attributed.
-# Cost, by held site: price_entities maps site -> Amber price entity. Garage = the Haberfield
-#   price; bedroom has NO price feed yet (Five Dock is not wired), so bedroom and unknown kWh go to
-#   Cost not known. Only the grid slice of an attributed garage tick is costed (spec 5, 14.20):
+# Cost, by held site: price_entities maps site -> Amber price entity, the same two names as the
+#   price_entity column of avalon_site_profile (packages/avalon_solar_mining.yaml). Garage = the
+#   Haberfield price; bedroom = the Five Dock price, which has no live feed until Amber is pointed
+#   back at Five Dock, so until then bedroom kWh go to Cost not known, as do unknown-site kWh.
+#   Only the grid slice of an attributed garage tick is costed (spec 5, 14.20):
 #   solar and battery are 0 c, and every not-attributed kWh goes to Cost not known. If the mapped
 #   price cannot be read, the grid slice goes to Cost not known and adds nothing to Cost.
 #
@@ -74,25 +77,6 @@
 # on S, and sensor.avalon_display_source_state says which of the two it was.
 # =============================================================================
 
-command_line:
-  # DISPLAY-ONLY, READ-ONLY. The held site below reads THIS answer: the network decides (see the
-  # header). The command path does not read it - the seven shell commands read
-  # sensor.avalon_site_profile. Attribution on a card, not an instruction to a machine. The two
-  # host literals stay here because a command_line `command` cannot be templated. The only word
-  # ever sent is `version`.
-  # Each unanswered address costs 2 s, so a run is 4 s at worst, inside the 10 s poll.
-  - sensor:
-      name: "Avalon Display Site Raw"
-      unique_id: avalon_display_site_raw
-      icon: mdi:radar
-      command: >-
-        /bin/bash -c 'G=192.168.1.130; B=192.168.22.115;
-        q() { echo version | nc -w 2 "$1" 4028 2>/dev/null | grep -q STATUS; };
-        if q $G; then if q $B; then echo unknown; else echo garage; fi;
-        elif q $B; then echo bedroom; else echo unknown; fi'
-      scan_interval: 10
-      command_timeout: 9
-
 sensor:
   # P16. The Envoy check runs on ten-minute means. state_characteristic: mean is the PLAIN
   # (unweighted) mean of the samples in the window - the same figure Elon's 12:28 numbers came
@@ -124,9 +108,8 @@ sensor:
       minutes: 10
 
 template:
-  # The HELD site. Same id as before, so the card and recorder keep working. Input is the
-  # 10 s probe below, sensor.avalon_display_site_raw; sensor.avalon_site is the address table
-  # that answers the same question. Each 10 s tick: if the input agrees with the held site
+  # The HELD site. Same id as before, so the card and recorder keep working. Input is
+  # sensor.avalon_site, the box's own address. Each 10 s tick: if the input agrees with the held site
   # nothing is pending. If it differs, the new value starts a clock, and only a value that has
   # stood for hold_s is taken. HA restores state and attributes on restart, so the held site
   # survives one.
@@ -135,7 +118,7 @@ template:
         seconds: "/10"
     variables:
       hold_s: 300
-      raw_in: "{{ states('sensor.avalon_display_site_raw') }}"
+      raw_in: "{{ states('sensor.avalon_site') }}"
       raw_site: "{{ raw_in if raw_in in ['garage', 'bedroom'] else 'unknown' }}"
       now_ts: "{{ as_timestamp(trigger.now) }}"
     sensor:
@@ -201,7 +184,7 @@ template:
       site: "{{ states('sensor.avalon_display_site') }}"
       price_entities:
         garage: sensor.amber_haberfield_general_price
-        bedroom: ""
+        bedroom: sensor.amber_general_price
       price_entity: "{{ price_entities.get(site, '') }}"
       price_raw: "{{ states(price_entity) if price_entity else 'unknown' }}"
       price_ok: "{{ price_raw | is_number }}"
