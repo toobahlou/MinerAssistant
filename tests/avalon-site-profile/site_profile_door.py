@@ -590,10 +590,18 @@ def container_doors(pre_rev):
          derived, "reads {}".format([(r[0], r[1]) for r in readings]))
 
     set_addr("192.168.1.137")
-    set_addr("172.30.32.1")
+    set_addr("unavailable")
     held = read_site()[0]["state"]
     door("D0b", "an unreadable address does not overwrite a known site (hold last known)",
          held == "garage", "garage, then an unreadable address -> site {!r}".format(held))
+
+    # audit 3 (28/11): a READABLE address that is neither house is not "unreadable" -
+    # it is `unknown`, and it does not keep the last site.
+    set_addr("192.168.1.137")
+    set_addr("172.30.32.1")
+    foreign = read_site()[0]["state"]
+    door("D0c", "a readable foreign address after garage gives unknown, not the held garage",
+         foreign == "unknown", "garage, then 172.30.32.1 -> site {!r}".format(foreign))
 
     # ---- command resolution ---------------------------------------------
     def run_verb(svc, accept=True, refuse=""):
@@ -675,7 +683,7 @@ def container_doors(pre_rev):
 
     # ---- D3b: unknown -- starts refuse, stops try both -------------------
     # reset=True models a boot with no readable address and no stored site; a
-    # later unreadable read with a known site holds it (door D0b).
+    # later unreadable read with a known site holds it (door D0b), a foreign one does not (D0c).
     set_addr("172.30.32.1", reset=True)
     starts = {}
     for verb in START_VERBS:
