@@ -370,7 +370,7 @@
     '.strip div{text-align:center;width:44px}',
     ".strip span{display:block;font-family:'IBM Plex Mono',Consolas,monospace;font-size:11px;color:#8a9bb4;margin:0 auto 5px;width:20px;height:20px;line-height:20px;border-radius:5px}",
     '.strip span.on{background:rgba(93,208,232,0.14);color:#5dd0e8;font-weight:600}',
-    '.strip em{display:block;height:40px;line-height:40px;font-style:normal;color:#566275}',
+    '.strip em{display:block;height:40px;line-height:40px;font-style:normal;color:#7a8699}',
     '.one{font-size:15px;color:#e8eef8;line-height:1.4;margin-top:0}'
   ].join('\n');
 
