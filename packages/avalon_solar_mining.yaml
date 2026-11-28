@@ -907,8 +907,8 @@ template:
                the garage (no sensor in the room, no heater) cannot be run by a
                toggle alone. #}
             {% set auto = is_state('input_boolean.avalon_auto_heating', 'on')
-                          and (state_attr('sensor.avalon_site_profile', 'allow_heating') | bool) %}
-            {% set temp_raw = states('sensor.bedroom_temp_effective') if (state_attr('sensor.avalon_site_profile', 'read_temperature') | bool) else 'unavailable' %}
+                          and (state_attr('sensor.avalon_site_profile', 'allow_heating') | bool(false)) %}
+            {% set temp_raw = states('sensor.bedroom_temp_effective') if (state_attr('sensor.avalon_site_profile', 'read_temperature') | bool(false)) else 'unavailable' %}
             {% set temp_ok = temp_raw not in ['unavailable', 'unknown', 'none', ''] %}
             {% set temp_stale = state_attr('sensor.bedroom_temp_effective', 'is_stale') | default(false) %}
             {% set price_raw = states('sensor.amber_price_effective') %}
@@ -1252,8 +1252,8 @@ template:
             {% set solar_raw = states('sensor.solar_power_3min_average') %}
             {% set mbe_raw = states('sensor.mining_breakeven') %}
             {% set nbe_raw = states('sensor.mining_breakeven_night') %}
-            {% set read_temp = state_attr('sensor.avalon_site_profile', 'read_temperature') | bool %}
-            {% set allow_heat = state_attr('sensor.avalon_site_profile', 'allow_heating') | bool %}
+            {% set read_temp = state_attr('sensor.avalon_site_profile', 'read_temperature') | bool(false) %}
+            {% set allow_heat = state_attr('sensor.avalon_site_profile', 'allow_heating') | bool(false) %}
             {# Garage: temperature is NOT an input. There is no sensor in that room,
                and a stale bedroom reading must not stop a miner in another house. #}
             {% set temp_raw = states('sensor.bedroom_temp_effective') if read_temp else 'unavailable' %}
