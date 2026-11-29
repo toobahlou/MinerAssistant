@@ -13,7 +13,7 @@ import json, os, re, shutil, subprocess, sys, tempfile, time, urllib.error, urll
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
-NAME, VOL, PORT = "avalon-p2-ha", "avalon-p2-config", 18123
+NAME, VOL, PORT = "avalon-p2-ha", "avalon-p2-config", 18127
 IMAGE = "ghcr.io/home-assistant/home-assistant:2026.11.3"
 BASE = "http://127.0.0.1:%d" % PORT
 CLIENT_ID = BASE + "/"
@@ -149,12 +149,27 @@ def state(eid):
         return None
 
 
+def guard_port():
+    """Abort if anything already answers on 127.0.0.1:PORT (28/11: an ssh tunnel to the live box sat on 18123 and the suite polled it)."""
+    import socket
+    s = socket.socket()
+    s.settimeout(2)
+    try:
+        s.connect(("127.0.0.1", PORT))
+    except OSError:
+        return
+    finally:
+        s.close()
+    raise SystemExit("port %d in use by a non-test process" % PORT)
+
+
 def up():
+    guard_port()
     sh(["docker", "rm", "-f", NAME], check=False)
     sh(["docker", "volume", "rm", "-f", VOL], check=False)
     d = build_config()
     sh(["docker", "volume", "create", VOL])
-    sh(["docker", "create", "--name", NAME, "--memory", "1g", "-v", VOL + ":/config", "-p", "%d:8123" % PORT,
+    sh(["docker", "create", "--name", NAME, "--memory", "1g", "-v", VOL + ":/config", "-p", "127.0.0.1:%d:8123" % PORT,
         "-e", "TZ=Australia/Sydney", IMAGE])
     sh(["docker", "cp", d + os.sep + ".", NAME + ":/config"])
     sh(["docker", "start", NAME])

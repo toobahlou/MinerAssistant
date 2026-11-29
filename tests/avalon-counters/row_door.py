@@ -82,6 +82,7 @@ def main():
     down(quiet=True)
     os.makedirs(rt.WORK, exist_ok=True)
     d, full, cfg = build()
+    rt.guard_port()
     rt.sh(["docker", "volume", "create", VOL])
     rt.sh(["docker", "create", "--name", HA, "--memory", "1g", "-v", VOL + ":/config", "-p", "%d:8123" % PORT,
            "-e", "TZ=Australia/Sydney", rt.IMAGE])

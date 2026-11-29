@@ -194,6 +194,7 @@ def set_profile(name, price=None):
 def up():
     down(quiet=True)
     d = rt.build_config(sources=True)
+    rt.guard_port()
     rt.sh(["docker", "volume", "create", VOL])
     rt.sh(["docker", "create", "--name", HA, "--memory", "1g", "-v", VOL + ":/config", "-p", "%d:8123" % PORT,
            "-e", "TZ=Australia/Sydney", rt.IMAGE])
