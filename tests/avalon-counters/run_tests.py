@@ -164,9 +164,9 @@ def guard_port():
 
 
 def up():
-    guard_port()
     sh(["docker", "rm", "-f", NAME], check=False)
     sh(["docker", "volume", "rm", "-f", VOL], check=False)
+    guard_port()
     d = build_config()
     sh(["docker", "volume", "create", VOL])
     sh(["docker", "create", "--name", NAME, "--memory", "1g", "-v", VOL + ":/config", "-p", "127.0.0.1:%d:8123" % PORT,
