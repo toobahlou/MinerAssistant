@@ -73,7 +73,12 @@ def build_config(sources=False):
     if os.path.exists(pkg):
         src = open(pkg, "rb").read().decode()
         bare = re.sub(r"(?m)^\s*#.*$", "", src)
-        assert "command_line" not in bare, "the package must not run a command: the site is read, not probed"
+        # The one command the package may run is the 5-minute row notify (C3). Anything else under command_line,
+        # a sensor above all, would mean the site is probed, not read.
+        blocks = re.findall(r"(?ms)^command_line:\n(.*?)(?=^\S|\Z)", bare.replace("\r\n", "\n"))
+        assert len(blocks) <= 1 and bare.count("command_line") == len(blocks), "command_line outside the one top-level block"
+        for blk in blocks:
+            assert re.findall(r"(?m)^  - (\w+):", blk) == ["notify"] and "name: avalon_5min" in blk, "the package must not run a command: the site is read, not probed"
         assert "sensor.avalon_site'" in bare, "the held-site template does not read sensor.avalon_site"
         for eid in ("avalon_pw_solar_10m_mean", "avalon_envoy_solar_10m_mean"):
             assert eid in bare, "the package lost the statistics sensor %s" % eid

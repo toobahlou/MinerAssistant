@@ -602,9 +602,8 @@ automation:
       - condition: template
         value_template: "{{ state_attr('sensor.avalon_display_acc_window', 'closed_win') | is_number }}"
     actions:
-      - action: notify.send_message
-        target:
-          entity_id: notify.avalon_5min
+      # command_line registers a legacy notify SERVICE, not an entity: call it by name.
+      - action: notify.avalon_5min
         data:
           message: >-
             {% set w = 'sensor.avalon_display_acc_window' -%}
