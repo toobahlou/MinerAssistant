@@ -580,7 +580,7 @@ template:
 # row loses no energy. The averages come from the closed_* attributes of sensor.avalon_display_acc_window.
 # The command appends to /config/avalon_5min/YYYY-MM.csv (one file a month, header written once),
 # skips a line whose ts_utc equals the last line's (so a repeat or a late re-run writes nothing twice),
-# and deletes month files not touched for 366 days. The recorder and its purge are not involved.
+# and deletes month files untouched for more than 366 days (`find -mtime +366`). The recorder and its purge are not involved.
 command_line:
   - notify:
       name: avalon_5min
