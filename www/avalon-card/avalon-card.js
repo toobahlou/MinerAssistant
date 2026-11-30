@@ -217,15 +217,16 @@
   var PIECE_IDS = ['solar', 'battery', 'grid_renewable', 'grid_other', 'grid_unsplit', 'unattributed'];
   var PIECE_SRC = ['solar_kwh', 'battery_kwh', 'grid_ren_kwh', 'grid_other_kwh', 'grid_unsplit_kwh', 'unattributed_kwh'];
   var NOT_KNOWN = ['grid_unsplit', 'unattributed'];
-  var LIVE_FLOOR_H = 5 / 60;       // the live hour divides by at least 5 minutes
+  var NOT_KNOWN_MIN_W = 1;         // a not-known piece smaller than this is not drawn, and not keyed
 
-  // One hour's bar. perH = hours the counters cover (1, or the part of the live hour gone so far).
-  // Pieces are as logged, bottom to top, no threshold, no rescaling. Whatever kWh the six counters
-  // do not account for is "source not known", so the pieces always reach the bar's top.
-  function hourSplit(src, perH) {
+  // One hour's bar: kWh in the hour x 1000 = average watts. The hour still running has no row yet, so no bar.
+  // Pieces are as logged, bottom to top, no threshold, no rescaling, except at the two edges:
+  //   - counters that add up to more than the kWh are cut off at the bar's top (the stack never outgrows its bar);
+  //   - kWh the six counters miss by 1 W or more is "source not known" on top, the key's own 1 W floor.
+  function hourSplit(src) {
     var kwh = src ? num(src.kwh) : null;
     if (kwh === null || kwh <= 0) return { watts: kwh === null ? null : 0, pieces: [] };
-    var k = 1000 / perH;
+    var k = 1000;
     var watts = kwh * k;
     for (var i = 0; i < 4; i++) {
       if (num(src[PIECE_SRC[i]]) === null) return { watts: watts, pieces: [{ id: 'unattributed', watts: watts }] };
@@ -233,7 +234,8 @@
     var pieces = [], sum = 0;
     PIECE_IDS.forEach(function (id, j) {
       var v = orZero(src[PIECE_SRC[j]]) * k;
-      if (j === 5) v += Math.max(0, watts - sum - v);
+      if (j === 5 && watts - sum - v >= NOT_KNOWN_MIN_W) v = watts - sum;
+      v = Math.min(v, watts - sum);
       if (v > 0) { pieces.push({ id: id, watts: v }); sum += v; }
     });
     return { watts: watts, pieces: pieces };
@@ -241,13 +243,11 @@
 
   function buildChart(today) {
     var hourly = today && today.hourly && today.hourly.length === 24 ? today.hourly : null;
-    var live = today && typeof today.liveHour === 'number' ? today.liveHour : -1;
-    var liveH = today && num(today.liveFrac) !== null ? Math.max(today.liveFrac, LIVE_FLOOR_H) : 1;
     var bars = [], seen = {};
     for (var h = 0; h < 24; h++) {
       var src = hourly ? hourly[h] : null;
-      var hs = hourSplit(src, h === live ? liveH : 1);
-      hs.pieces.forEach(function (p) { if (NOT_KNOWN.indexOf(p.id) >= 0 && p.watts >= 1) seen[p.id] = true; });
+      var hs = hourSplit(src);
+      hs.pieces.forEach(function (p) { if (NOT_KNOWN.indexOf(p.id) >= 0 && p.watts >= NOT_KNOWN_MIN_W) seen[p.id] = true; });
       bars.push({ hour: h, watts: hs.watts, pieces: hs.pieces, mined: src && num(src.mined) !== null ? clamp01(src.mined) : 0 });
     }
     return {
@@ -336,7 +336,7 @@
 
   var C = {
     BG: '#0a1224', TEXT: '#e8eef8', DIMC: '#8a9bb4', MUTED: '#566275', HEAD: '#ffffff',
-    GREEN: '#5ee08e', PRICE_OFF: '#566275', TRACK: 'rgba(255,255,255,0.06)',
+    TRACK: 'rgba(255,255,255,0.06)',
     SOLAR: '#f0a030', BATT: '#30e0e8', REN: '#50dc8c', NOTREN: '#b4bfd0', HEAT: '#e83e5c', INNER: '#a78bfa',
     UNSPLIT: '#5f6c84'
   };
@@ -580,7 +580,7 @@
   // Call shape, HA 2026.11.3 (recorder/websocket_api.py, ws_handle_get_statistics_during_period):
   //   { type: 'recorder/statistics_during_period', start_time, end_time, statistic_ids: [...], period: 'hour', types: [...] }
   // Reply: { <statistic_id>: [ { start, end, change|mean ... } ] }; start/end are epoch milliseconds (an ISO string is tolerated).
-  // Two calls: counters use 'change' (energy added in the hour), the Amber price uses 'mean' (hourly average, $/kWh).
+  // One call: the counters, 'change' (energy added in the hour). The price is not read (Power today, 30/11).
 
   var COUNTERS = ['kwh', 'hours', 'heat_kwh', 'solar_kwh', 'battery_kwh', 'grid_ren_kwh', 'grid_other_kwh',
                   'grid_unsplit_kwh', 'unattributed_kwh', 'cost_cents', 'cost_unknown_kwh'];
@@ -590,7 +590,6 @@
 
   var LOAD_DEFAULTS = {
     entity_prefix: 'sensor.avalon_display_',
-    price_entity: 'sensor.amber_haberfield_general_price',
     miner_power_entity: 'sensor.avalon_power_draw',
     // P17 hold 27/11: the Tapo plug is on the desktop PC, not the miner, so it is pointed at a
     // non-existent entity and the Plug figure draws nothing. Display only - no counter, cost,
@@ -615,17 +614,16 @@
   }
 
   // Pure. Turns the two statistics replies into buildModel's input. A counter with no rows is null, never 0.
-  function statsToInput(counterReply, priceReply, cfg, now) {
+  function statsToInput(counterReply, cfg, now) {
     cfg = cfg || {};
     var prefix = cfg.entity_prefix || LOAD_DEFAULTS.entity_prefix;
-    var priceId = cfg.price_entity || LOAD_DEFAULTS.price_entity;
     var todayIndex = (now.getDay() + 6) % 7;
     var monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - todayIndex);
     var days = [];                                   // Monday first
     for (var i = 0; i < 7; i++) days.push({});
     var todayHours = [];
     for (var h = 0; h < 24; h++) {
-      var hr = { price: null, mined: 0 };
+      var hr = { mined: 0 };
       HOUR_SRC.forEach(function (n) { hr[n] = null; });      // a counter with no row for the hour is null, never 0
       todayHours.push(hr);
     }
@@ -648,13 +646,6 @@
       });
     });
 
-    ((priceReply || {})[priceId] || []).forEach(function (r) {
-      var t = ms(r.start);
-      if (t === null || num(r.mean) === null) return;
-      var d = new Date(t);
-      if (dayKey(d) === todayKey) todayHours[d.getHours()].price = r.mean;   // $/kWh, as Amber sends it
-    });
-
     function dayOrNull(acc) {
       var any = false, out = {};
       COUNTERS.forEach(function (n) { out[n] = acc[n] === undefined ? null : acc[n]; if (acc[n] !== undefined) any = true; });
@@ -663,11 +654,7 @@
 
     var week = days.map(dayOrNull);
     var today = week[todayIndex];
-    if (today) {
-      today.hourly = todayHours;
-      today.liveHour = now.getHours();                                        // the hour still running
-      today.liveFrac = (now.getMinutes() * 60 + now.getSeconds()) / 3600;   // how much of it has gone
-    }
+    if (today) today.hourly = todayHours;
     return { todayIndex: todayIndex, today: today, week: week };
   }
 
@@ -694,17 +681,14 @@
   function loadInput(hass, cfg, now) {
     cfg = cfg || {};
     var prefix = cfg.entity_prefix || LOAD_DEFAULTS.entity_prefix;
-    var priceId = cfg.price_entity || LOAD_DEFAULTS.price_entity;
     var todayIndex = (now.getDay() + 6) % 7;
     var start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - todayIndex).toISOString();
     var end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).toISOString();
     var ids = COUNTERS.map(function (n) { return prefix + n; });
     var counters = hass.callWS({ type: 'recorder/statistics_during_period', start_time: start, end_time: end,
                                  statistic_ids: ids, period: 'hour', types: ['change'] });
-    var price = hass.callWS({ type: 'recorder/statistics_during_period', start_time: start, end_time: end,
-                              statistic_ids: [priceId], period: 'hour', types: ['mean'] });
-    return Promise.all([counters, price]).then(function (r) {
-      var input = statsToInput(r[0], r[1], cfg, now);
+    return counters.then(function (r) {
+      var input = statsToInput(r, cfg, now);
       input.power = powerNow(hass, cfg);
       return input;
     });
@@ -759,7 +743,7 @@
     customElements.define('avalon-card', AvalonCard);
     if (typeof window !== 'undefined') {
       window.customCards = window.customCards || [];
-      window.customCards.push({ type: 'avalon-card', name: 'Avalon card', description: 'Mining today: sources, price, week. Read-only.' });
+      window.customCards.push({ type: 'avalon-card', name: 'Avalon card', description: 'Mining today: sources, power, week. Read-only.' });
     }
   }
 

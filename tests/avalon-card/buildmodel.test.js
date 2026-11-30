@@ -74,9 +74,8 @@ door('bars: each mined hour is its average watts, filled by source, pieces add u
   assert.strictEqual(m.chart.top, 880);
   assert.deepStrictEqual(m.chart.notKnown, []);
 });
-door('cost counter is cents: the centre reads it as is; the price series stays dollars on the input', () => {
+door('cost counter is cents: the centre reads it as is', () => {
   const m = buildModel(F.winter.input);
-  assert.strictEqual(F.winter.input.today.hourly[0].price, 0.21);   // dollars in, untouched
   assert.strictEqual(m.centre.text, '21.5c');                       // counter already cents
 });
 // ---------- 2. not measured (menu14)
@@ -246,37 +245,35 @@ const NOW = new Date(2026, 10, 25, 15, 0, 0);      // Wednesday 25/11/2026, loca
 const H = (day, hour) => new Date(2026, 10, day, hour, 0, 0).getTime();   // epoch ms, as HA sends start
 const PFX = 'sensor.avalon_display_';
 
-door('call shape: two recorder/statistics_during_period calls, hour period, change for counters, mean for price', () => {
+door('call shape: one recorder/statistics_during_period call, hour period, change for the counters; no price call', () => {
   const calls = [];
   const hass = { callWS: (m) => { calls.push(m); return Promise.resolve({}); } };
   return loadInput(hass, {}, NOW).then(() => {
-    assert.strictEqual(calls.length, 2);
-    calls.forEach((c) => { assert.strictEqual(c.type, 'recorder/statistics_during_period'); assert.strictEqual(c.period, 'hour'); });
+    assert.strictEqual(calls.length, 1);
+    assert.strictEqual(calls[0].type, 'recorder/statistics_during_period');
+    assert.strictEqual(calls[0].period, 'hour');
     assert.deepStrictEqual(calls[0].types, ['change']);
     assert.deepStrictEqual(calls[0].statistic_ids, COUNTERS.map((n) => PFX + n));
-    assert.deepStrictEqual(calls[1].types, ['mean']);
-    assert.deepStrictEqual(calls[1].statistic_ids, ['sensor.amber_haberfield_general_price']);
+    assert.ok(JSON.stringify(calls).indexOf('amber') < 0, 'no price entity asked for');
     assert.strictEqual(new Date(calls[0].start_time).getTime(), new Date(2026, 10, 23).getTime(), 'starts Monday 00:00');
   });
 });
-door('the Amber price still reads into the input (fetch left alone); the chart does not use it', () => {
-  const price = { 'sensor.amber_haberfield_general_price': [{ start: H(25, 10), mean: 0.2 }, { start: H(25, 11), mean: -0.02 }] };
+door('hour rows: 0.8 kWh in an hour draws 800 W; an hour with no kWh row has no bar; no price on the input', () => {
   const counters = {};
   counters[PFX + 'kwh'] = [{ start: H(25, 10), change: 0.8 }];
   counters[PFX + 'hours'] = [{ start: H(25, 10), change: 1 }];
-  const input = statsToInput(counters, price, {}, NOW);
+  const input = statsToInput(counters, {}, NOW);
   assert.strictEqual(input.todayIndex, 2);
-  assert.strictEqual(input.today.hourly[10].price, 0.2);
-  assert.strictEqual(input.today.hourly[11].price, -0.02);
   assert.strictEqual(input.today.hourly[10].mined, 1);
-  const b = buildModel(input).chart.bars[10];
-  assert.ok(Math.abs(b.watts - 800) < 1e-9, 'watts from kWh, not price: ' + b.watts);
-  assert.strictEqual(buildModel(input).chart.bars[11].watts, null, 'price but no kWh row: no bar');
+  assert.strictEqual('price' in input.today.hourly[10], false);
+  const m = buildModel(input);
+  assert.ok(Math.abs(m.chart.bars[10].watts - 800) < 1e-9, 'watts ' + m.chart.bars[10].watts);
+  assert.strictEqual(m.chart.bars[11].watts, null, 'no kWh row: no bar');
 });
 door('hourly rows add up into days; a day with no rows is null, a counter with no rows is null (never a zero)', () => {
   const counters = {};
   counters[PFX + 'kwh'] = [{ start: H(23, 9), change: 0.5 }, { start: H(23, 10), change: 0.7 }, { start: H(25, 9), change: 0.4 }];
-  const input = statsToInput(counters, {}, {}, NOW);
+  const input = statsToInput(counters, {}, NOW);
   assert.ok(Math.abs(input.week[0].kwh - 1.2) < 1e-9, 'Monday 1.2 kWh');
   assert.strictEqual(input.week[1], null);
   assert.ok(Math.abs(input.today.kwh - 0.4) < 1e-9);
@@ -285,14 +282,17 @@ door('hourly rows add up into days; a day with no rows is null, a counter with n
 door('row starts as ISO strings read the same as epoch ms', () => {
   const counters = {};
   counters[PFX + 'kwh'] = [{ start: new Date(H(25, 9)).toISOString(), change: 0.4 }];
-  assert.ok(Math.abs(statsToInput(counters, {}, {}, NOW).today.kwh - 0.4) < 1e-9);
+  assert.ok(Math.abs(statsToInput(counters, {}, NOW).today.kwh - 0.4) < 1e-9);
 });
-door('config overrides the entity prefix and the price entity', () => {
+door('config overrides the entity prefix; a leftover price_entity key is ignored', () => {
   const counters = { 'sensor.x_kwh': [{ start: H(25, 9), change: 2 }] };
-  const price = { 'sensor.p': [{ start: H(25, 9), mean: 0.1 }] };
-  const i = statsToInput(counters, price, { entity_prefix: 'sensor.x_', price_entity: 'sensor.p' }, NOW);
+  const i = statsToInput(counters, { entity_prefix: 'sensor.x_', price_entity: 'sensor.p' }, NOW);
   assert.strictEqual(i.today.kwh, 2);
-  assert.strictEqual(i.today.hourly[9].price, 0.1);
+  const calls = [];
+  return loadInput({ callWS: (m) => { calls.push(m); return Promise.resolve({}); } }, { entity_prefix: 'sensor.x_', price_entity: 'sensor.p' }, NOW).then(() => {
+    assert.strictEqual(calls.length, 1);
+    assert.strictEqual(calls[0].statistic_ids[0], 'sensor.x_kwh');
+  });
 });
 door('a failed statistics call rejects, so the element draws unavailable instead of a guess', () => {
   const hass = { callWS: () => Promise.reject(new Error('no')) };
@@ -309,11 +309,11 @@ door('a throw while drawing clears busy and draws unavailable; the next window l
   const t0 = NOW.getTime();
   return refresh(ctl, hass, draw, t0).then(() => {
     assert.strictEqual(ctl._busy, false, 'busy cleared after a throw');
-    assert.strictEqual(loads, 2);   // two calls = one load
+    assert.strictEqual(loads, 1);   // one call = one load
     assert.strictEqual(refresh(ctl, hass, draw, t0 + 60000), null, 'inside 5 minutes: no reload');
     return refresh(ctl, hass, draw, t0 + 5 * 60000 + 1);
   }).then(() => {
-    assert.strictEqual(loads, 4, 'second window loaded again');
+    assert.strictEqual(loads, 2, 'second window loaded again');
     assert.strictEqual(draws.length, 3, 'drew: failed draw, unavailable draw, second window');
     assert.strictEqual(draws[1], 'unavailable');
   });
@@ -387,10 +387,10 @@ door('power: loadInput reads live states - unavailable/unknown/blank are null, 3
 });
 
 // ---------- 11. Power today (AVALON-MENU-17): bars = the hour's average watts, filled by source
-function hourInput(parts, now) {
+function hourInput(parts) {
   const counters = {};
   Object.keys(parts).forEach((k) => { counters[PFX + k] = [{ start: H(25, 10), change: parts[k] }]; });
-  return statsToInput(counters, {}, {}, now || NOW);
+  return statsToInput(counters, {}, NOW);
 }
 const FULL = { kwh: 1, hours: 1, solar_kwh: 0.4, battery_kwh: 0.2, grid_ren_kwh: 0.1, grid_other_kwh: 0.3, grid_unsplit_kwh: 0, unattributed_kwh: 0, cost_cents: 20, cost_unknown_kwh: 0 };
 const pieceRects = (svg, hour) => (svg.match(new RegExp('<rect [^>]*data-hour="' + hour + '"[^>]*>', 'g')) || []);
@@ -467,6 +467,30 @@ door('D5b: kWh the six counters do not account for is drawn as source not known,
   assert.deepStrictEqual(b.pieces.map((p) => p.id), ['solar', 'battery', 'grid_renewable', 'grid_other', 'unattributed']);
   assert.ok(near(b.pieces[4].watts, 100, 1e-6), 'the missing 0.1 kWh: ' + b.pieces[4].watts);
 });
+door('D5c: counters adding up to more than the kWh are cut at the bar top; the stack never leaves the axis', () => {
+  const over = { kwh: 0.6, hours: 1, solar_kwh: 0.5, battery_kwh: 0.2, grid_ren_kwh: 0.111, grid_other_kwh: 0.2, grid_unsplit_kwh: 0, unattributed_kwh: 0 };
+  const m = buildModel(hourInput(over)), b = m.chart.bars[10];
+  assert.ok(near(b.pieces.reduce((t, p) => t + p.watts, 0), 600, 1e-6), 'pieces sum to the bar');
+  assert.deepStrictEqual(b.pieces.map((p) => p.id), ['solar', 'battery'], 'cut at the top: solar 500, battery 100');
+  assert.ok(near(b.pieces[1].watts, 100, 1e-6));
+  const svg = render(m), rs = pieceRects(svg, 10);
+  const yTop = Math.min.apply(null, rs.map((r) => attr(r, 'y')));
+  assert.ok(near(yTop, tickY(svg, 0) - (tickY(svg, 0) - tickY(svg, 800)) * 600 / 800, 0.2), 'top at 600 W: ' + yTop);
+  const big = buildModel(hourInput({ kwh: 0.9, hours: 1, solar_kwh: 0.9, battery_kwh: 0.2, grid_ren_kwh: 0.1, grid_other_kwh: 0.3 }));
+  const top2 = Math.min.apply(null, pieceRects(render(big), 10).map((r) => attr(r, 'y')));
+  assert.ok(top2 >= 26 - 0.2, 'clamped 900 W bar stays inside the axis top: ' + top2);
+});
+door('D5d: a fully sourced hour has no source-not-known rect; a leftover under 1 W is not drawn', () => {
+  Object.keys(F).forEach((k) => {
+    const t = F[k].input.today;
+    if (!t || t.unattributed_kwh > 0) return;                 // only days that log no unattributed kWh at all
+    const svg = render(buildModel(F[k].input));
+    assert.ok(svg.indexOf('data-piece="unattributed"') < 0, k + ': no unattributed rect');
+  });
+  const b = buildModel(hourInput(Object.assign({}, FULL, { grid_other_kwh: 0.2995 }))).chart.bars[10];
+  assert.ok(b.pieces.every((p) => p.id !== 'unattributed'), '0.5 W leftover is not a piece');
+  assert.deepStrictEqual(buildModel(hourInput(Object.assign({}, FULL, { grid_other_kwh: 0.2995 }))).chart.notKnown, []);
+});
 door('D6: a day with neither not-known piece draws no key line', () => {
   ['cloudy', 'sunny', 'winter'].forEach((k) => {
     const m = buildModel(F[k].input);
@@ -475,16 +499,6 @@ door('D6: a day with neither not-known piece draws no key line', () => {
   });
   const g = render(buildModel(F.power_gaps.input));
   assert.deepStrictEqual(pkey(g), ['Grid, mix not known', 'Source not known'], 'gaps day names both');
-});
-door('D8: the live hour at hh:20 holding 0.267 kWh reads 801 W (0.267 x 3), not 267 W; floor 5 minutes', () => {
-  const at = (min) => new Date(2026, 10, 25, 10, min, 0);
-  const b = buildModel(hourInput({ kwh: 0.267, hours: 0.333, solar_kwh: 0.267, battery_kwh: 0, grid_ren_kwh: 0, grid_other_kwh: 0 }, at(20))).chart.bars[10];
-  assert.ok(near(b.watts, 801, 1e-6), 'watts ' + b.watts);
-  assert.ok(near(b.pieces[0].watts, 801, 1e-6), 'pieces scale with the bar');
-  const f = buildModel(hourInput({ kwh: 0.01, hours: 0.01, solar_kwh: 0.01, battery_kwh: 0, grid_ren_kwh: 0, grid_other_kwh: 0 }, at(0))).chart.bars[10];
-  assert.ok(near(f.watts, 120, 1e-6), 'hh:00 divides by 5 minutes: ' + f.watts);
-  const done = buildModel(hourInput({ kwh: 0.267, hours: 0.333, solar_kwh: 0.267, battery_kwh: 0, grid_ren_kwh: 0, grid_other_kwh: 0 }, new Date(2026, 10, 25, 11, 20, 0))).chart.bars[10];
-  assert.ok(near(done.watts, 267, 1e-6), 'a finished hour is not scaled: ' + done.watts);
 });
 door('D9: 0.95 kWh (950 W) is clamped to the axis top, the model keeps 950', () => {
   const m = buildModel(hourInput(Object.assign({}, FULL, { kwh: 0.95, solar_kwh: 0.35 })));
