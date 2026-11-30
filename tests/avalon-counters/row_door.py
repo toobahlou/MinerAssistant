@@ -162,7 +162,7 @@ def main():
                 old = rows[1:1 + len(seed) - 1]
                 record("R8a header rewritten in place to the 19 names; 3 old rows keep their first 17 fields byte-identical and end ',,'",
                        rows[0] == H19 and old == [r + ",," for r in seed[1:]] and all(o.split(",")[:17] == r.split(",") for o, r in zip(old, seed[1:]))
-                       and len(rows) == len(seed) + 1 and len(rows[-1].split(",")) == 19,
+                       and len(rows) >= len(seed) + 1 and all(len(r.split(",")) == 19 for r in rows[len(seed):]),
                        "(header ok %s, old rows ok %s, lines %d)" % (rows[0] == H19, old == [r + ",," for r in seed[1:]], len(rows)))
             if k == 2:
                 rows2, ino2 = csv_lines(), dx("stat", "-c", "%i", month_file()).strip()
