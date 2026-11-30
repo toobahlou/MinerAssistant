@@ -59,8 +59,17 @@
     return d;
   }
 
+  // Each hour also carries the day's counters pro rata to the part of it mined, so the hours add up to the day.
+  // A day counter that is missing stays missing (null) in every hour.
+  var HOUR_COUNTERS = ['kwh', 'solar_kwh', 'battery_kwh', 'grid_ren_kwh', 'grid_other_kwh', 'grid_unsplit_kwh', 'unattributed_kwh'];
   function withHourly(d, cents, ran) {
     d.hourly = hourly(cents, ran);
+    d.hourly.forEach(function (hr) {
+      HOUR_COUNTERS.forEach(function (n) {
+        var v = d[n];
+        hr[n] = typeof v === 'number' ? (d.hours > 0 ? v * hr.mined / d.hours : 0) : null;
+      });
+    });
     return d;
   }
 
@@ -196,6 +205,37 @@
       week: [null, day(2.6, 6, B_SRC, 1.0, 21.5), day(2.6, 6, B_SRC, 1.0, 21.5), day(2.6, 6, B_SRC, 1.0, 21.5),
         day(2.6, 6, B_SRC, 1.0, 21.5), day(2.6, 6, B_SRC, 1.0, 21.5)]
     }
+  };
+
+  // ---- Power today, awkward hours (AVALON-MENU-17 menu17_gaps.png). kWh per hour = average kW.
+  // hour: [kwh, solar, battery, grid_ren, grid_other, grid_unsplit, unattributed, mined]
+  var GAPS = {
+    3: [0, 0, 0, 0, 0, 0, 0, 0],                       // a 0 W hour: a row, no power
+    9: [0.8, 0.5, 0.1, 0.1, 0.1, 0, 0, 1],             // full 800 W
+    10: [0.61, 0.3, 0.1, 0.06, 0.15, 0, 0, 1],         // dropped from 800 to 400 partway: 610 W
+    11: [0.412, 0.2, 0.05, 0.05, 0.112, 0, 0, 1],      // the 412 W hour from the box, 30/11 18:00
+    12: [0.8, 0.3, 0.1, 0.1, 0.1, 0.2, 0, 1],          // grid mix not known
+    13: [0.12, 0.12, 0, 0, 0, 0, 0, 0.3],              // stopped after 18 minutes: 120 W
+    14: [0.8, 0.3, 0.1, 0.05, 0.05, 0, 0.3, 1]         // source not known
+  };
+  function gapsDay() {
+    var d = { kwh: 0, hours: 0, heat_kwh: 0, solar_kwh: 0, battery_kwh: 0, grid_ren_kwh: 0, grid_other_kwh: 0,
+      grid_unsplit_kwh: 0, unattributed_kwh: 0, cost_cents: 0, cost_unknown_kwh: 0, hourly: [] };
+    for (var h = 0; h < 24; h++) {
+      var r = GAPS[h], hr = { price: null, mined: 0 };
+      HOUR_COUNTERS.forEach(function (n, i) { hr[n] = r ? r[i] : null; });
+      if (r) {
+        hr.mined = r[7];
+        d.hours += r[7];
+        HOUR_COUNTERS.forEach(function (n, i) { d[n] += r[i]; });
+      }
+      d.hourly.push(hr);
+    }
+    return d;
+  }
+  F.power_gaps = {
+    note: 'Power today, awkward hours (menu17_gaps.png): 0 W, 610 W, 412 W, 120 W, grid mix not known, source not known.',
+    input: { todayIndex: 2, today: gapsDay(), week: GARAGE_WEEK }
   };
 
   var out = { fixtures: F, G_PRICE: G_PRICE, B_PRICE: B_PRICE, C_PRICE: C_PRICE, N_PRICE: N_PRICE };

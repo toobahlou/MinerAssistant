@@ -57,26 +57,28 @@ door('ring slices run clockwise solar, battery, renewable grid, other grid and c
   assert.ok(Math.abs(m.ring.hours - 7.3 / 24) < 1e-9);
   assert.strictEqual(m.ring.heat, 0);
 });
-door('bars: Amber $/kWh becomes cents (0.142 $ -> 14.2c) and mined hours sum to the day', () => {
+door('bars: each mined hour is its average watts, filled by source, pieces add up; no price on the chart', () => {
   const m = buildModel(F.cloudy.input);
   assert.strictEqual(m.chart.kind, 'bars');
   assert.strictEqual(m.chart.bars.length, 24);
-  assert.strictEqual(m.chart.bars[13].cents, 11);       // C_PRICE[13] = 11c, fixture holds 0.11
-  assert.strictEqual(m.chart.bars[7].cents, 38);
-  const mined = m.chart.bars.reduce((s, b) => s + b.mined, 0);
+  const b = m.chart.bars[12];                                       // a whole mined hour: 3.1 kWh over 7.3 h
+  assert.ok(Math.abs(b.watts - 3100 / 7.3) < 1e-6, 'watts ' + b.watts);
+  assert.deepStrictEqual(b.pieces.map((p) => p.id), ['solar', 'battery', 'grid_renewable', 'grid_other']);
+  assert.ok(Math.abs(b.pieces[0].watts - 0.45 * b.watts) < 1e-6);
+  assert.deepStrictEqual(m.chart.bars[3].pieces, [], 'unmined hour: no pieces');
+  const mined = m.chart.bars.reduce((t, x) => t + x.mined, 0);
   assert.ok(Math.abs(mined - 7.3) < 1e-9, 'mined ' + mined);
-  assert.strictEqual('hint' in m.chart, false);
-  assert.strictEqual(m.chart.paidText, 'average 6.4c');
-  assert.strictEqual(m.chart.highest.text, 'highest 46c');
-  assert.strictEqual(m.chart.lowest.text, 'lowest 11c');
+  ['cents', 'paid', 'paidText', 'lowest', 'highest', 'lo', 'hi'].forEach((k) => assert.strictEqual(k in m.chart, false, k));
+  assert.ok(m.chart.bars.every((x) => !('cents' in x)), 'no per-hour cents');
+  assert.deepStrictEqual(m.chart.ticks, [0, 400, 800]);
+  assert.strictEqual(m.chart.top, 880);
+  assert.deepStrictEqual(m.chart.notKnown, []);
 });
-door('cost counter is cents, price series is dollars: no double conversion', () => {
+door('cost counter is cents: the centre reads it as is; the price series stays dollars on the input', () => {
   const m = buildModel(F.winter.input);
-  assert.strictEqual(F.winter.input.today.hourly[0].price, 0.21);   // dollars in
-  assert.strictEqual(m.chart.bars[0].cents, 21);                    // cents out
+  assert.strictEqual(F.winter.input.today.hourly[0].price, 0.21);   // dollars in, untouched
   assert.strictEqual(m.centre.text, '21.5c');                       // counter already cents
 });
-
 // ---------- 2. not measured (menu14)
 door('not measured: four rows say not measured, heat/hours real, ring dashed, centre dash', () => {
   const m = buildModel(F.not_measured.input);
@@ -90,12 +92,17 @@ door('not measured: four rows say not measured, heat/hours real, ring dashed, ce
   assert.strictEqual(m.kwhText, '3.1 kWh used');
   assert.strictEqual(m.sentence, '7.3 hours of mining on 3.1 kWh. Power source and price are not measured yet.');
 });
-door('not measured: chart is the plain 24 hour strip, no note', () => {
+door('not measured: bars still draw; every mined hour is one full-height source-not-known piece', () => {
   const m = buildModel(F.not_measured.input);
-  assert.strictEqual(m.chart.kind, 'strip');
-  assert.strictEqual('hint' in m.chart, false);
+  assert.strictEqual(m.chart.kind, 'bars');
   assert.strictEqual(m.chart.note, null);
-  assert.strictEqual(m.chart.paid, null);
+  const mined = m.chart.bars.filter((b) => b.pieces.length);
+  assert.ok(mined.length > 0);
+  mined.forEach((b) => {
+    assert.deepStrictEqual(b.pieces.map((p) => p.id), ['unattributed']);
+    assert.ok(Math.abs(b.pieces[0].watts - b.watts) < 1e-6);
+  });
+  assert.deepStrictEqual(m.chart.notKnown, ['unattributed']);
 });
 door('not measured: week days read as dashed outlines with the hours ring, then dots', () => {
   const m = buildModel(F.not_measured.input);
@@ -115,36 +122,34 @@ door('off day: dashes not 0%, "0 of 24", "0 kWh used", centre dash, sentence', (
   assert.strictEqual(m.centre.text, DASH);
   assert.strictEqual(m.sentence, 'The miner did not run today.');
 });
-door('off day: empty solid track (not dashed), no heat arc, no hours arc; price bars grey, no average level', () => {
+door('off day: empty solid track (not dashed), no heat arc, no hours arc; an empty axis, no bars', () => {
   const m = buildModel(F.off_day.input);
   assert.strictEqual(m.ring.kind, 'off');
   assert.deepStrictEqual(m.ring.slices, []);
   assert.strictEqual(m.ring.heat, 0);
   assert.strictEqual(m.ring.hours, 0);
   assert.strictEqual(m.chart.kind, 'bars');
-  assert.strictEqual('hint' in m.chart, false);
-  assert.strictEqual(m.chart.paid, null);
-  assert.strictEqual(m.chart.paidText, null);
-  assert.ok(m.chart.bars.every((b) => b.mined === 0));
-  assert.strictEqual(m.chart.lowest.text, 'lowest 12c');
-  assert.strictEqual(m.chart.highest.text, 'highest 34c');
+  assert.ok(m.chart.bars.every((b) => b.mined === 0 && b.pieces.length === 0));
+  assert.deepStrictEqual(m.chart.notKnown, []);
+  const svg = card.render(m);
+  assert.strictEqual((svg.match(/data-piece=/g) || []).length, 0, 'no bar rects');
+  assert.ok(/>800 W</.test(svg), 'the axis still draws');
 });
 door('off day in the week reads as empty tracks, not as not measured and not as a dot', () => {
   const m = buildModel(F.off_day.input);
   assert.strictEqual(m.week[2].ring.kind, 'off');
   assert.strictEqual(m.week[2].future, false);
 });
-door('price missing: percentages as normal, centre dash, strip with no note, sentence', () => {
+door('price missing: percentages as normal, centre dash, sentence; the power bars do not need a price', () => {
   const m = buildModel(F.price_missing.input);
   assert.deepStrictEqual(text(m), ['45%', '10%', '14%', '31%', '0%', '7.3 of 24']);
   assert.strictEqual(m.ring.kind, 'ok');
   assert.strictEqual(m.centre.text, DASH);
   assert.strictEqual(m.centre.dim, true);
-  assert.strictEqual(m.chart.kind, 'strip');
-  assert.strictEqual(m.chart.note, null);
+  assert.strictEqual(m.chart.kind, 'bars');
+  assert.ok(m.chart.bars.some((b) => b.pieces.length === 4));
   assert.strictEqual(m.sentence, '69% renewable, over 7.3 hours of mining. Price is not measured yet.');
 });
-
 // ---------- 4. ruled in words
 door('renewables % missing: grid rows not measured, solar/battery keep figures, grid is one dashed arc, sentence leaves out renewable', () => {
   const m = buildModel(F.renewables_missing.input);
@@ -157,31 +162,20 @@ door('renewables % missing: grid rows not measured, solar/battery keep figures, 
   assert.strictEqual(m.sentence, 'Average 6.4c a kWh, over 7.3 hours of mining.');
   assert.ok(!/renewable/.test(m.sentence));
 });
-door('negative-price day: centre keeps its minus sign, bars below zero, average level below zero', () => {
+door('negative-price day: centre keeps its minus sign; the bars are watts, never below zero', () => {
   const m = buildModel(F.negative_price.input);
   assert.strictEqual(m.centre.text, '-2.1c');
-  assert.strictEqual(m.chart.paid, -2.1);
-  assert.strictEqual(m.chart.paidText, 'average -2.1c');
-  assert.strictEqual(m.chart.lowest.cents, -6);
-  assert.strictEqual(m.chart.lowest.text, 'lowest -6c');
-  assert.ok(m.chart.bars.some((b) => b.cents < 0));
-  assert.ok(m.chart.lo <= -6, 'axis reaches below the lowest bar: ' + m.chart.lo);
-  assert.ok(m.chart.ticks.indexOf(0) >= 0);
+  assert.ok(m.chart.bars.every((b) => b.watts === null || b.watts >= 0));
   assert.strictEqual(m.sentence, '69% renewable, at -2.1c a kWh, over 7.3 hours of mining.');
 });
-door('render: the average line is white over a navy edge, dashes aligned', () => {
-  const dashed = (svg) => (svg.match(/<line [^>]*stroke-dasharray="5 4"[^>]*>/g) || []);
-  const g = (tag, a) => new RegExp(' ' + a + '="([^"]+)"').exec(tag)[1];
-  const L = dashed(card.render(buildModel(F.cloudy.input)));
-  assert.strictEqual(L.length, 2, 'edge line and white line');
-  assert.strictEqual(g(L[0], 'stroke'), '#0a1224');
-  assert.strictEqual(g(L[0], 'stroke-width'), '3.5');
-  assert.strictEqual(g(L[1], 'stroke'), '#ffffff');
-  assert.strictEqual(g(L[1], 'stroke-width'), '1.5');
-  ['x1', 'y1', 'x2', 'y2', 'stroke-dasharray'].forEach((a) => assert.strictEqual(g(L[0], a), g(L[1], a), a));
-  assert.strictEqual(dashed(card.render(buildModel(F.off_day.input))).length, 0, 'off day draws neither line');
+door('D7: no card names "Price today", "average", "highest", "lowest" or "green = mining"; the section is "Power today"', () => {
+  Object.keys(F).forEach((k) => {
+    const svg = card.render(buildModel(F[k].input));
+    ['Price today', 'average', 'highest', 'lowest', 'green = mining'].forEach((w) => assert.ok(svg.indexOf(w) < 0, k + ': ' + w));
+    assert.ok(svg.indexOf('>Power today<') > 0, k + ': Power today title');
+    assert.ok(!/stroke-dasharray="5 4"/.test(svg), k + ': no paid line');
+  });
 });
-
 // ---------- 5. mixed day, 5% as a config value
 door('mixed day at exactly 5% unattributed reads as measured', () => {
   const m = buildModel(F.mixed_at_limit.input);
@@ -265,7 +259,7 @@ door('call shape: two recorder/statistics_during_period calls, hour period, chan
     assert.strictEqual(new Date(calls[0].start_time).getTime(), new Date(2026, 10, 23).getTime(), 'starts Monday 00:00');
   });
 });
-door('Amber $0.20/kWh mean for an hour draws a 20c bar; -$0.02 draws -2c', () => {
+door('the Amber price still reads into the input (fetch left alone); the chart does not use it', () => {
   const price = { 'sensor.amber_haberfield_general_price': [{ start: H(25, 10), mean: 0.2 }, { start: H(25, 11), mean: -0.02 }] };
   const counters = {};
   counters[PFX + 'kwh'] = [{ start: H(25, 10), change: 0.8 }];
@@ -273,10 +267,11 @@ door('Amber $0.20/kWh mean for an hour draws a 20c bar; -$0.02 draws -2c', () =>
   const input = statsToInput(counters, price, {}, NOW);
   assert.strictEqual(input.todayIndex, 2);
   assert.strictEqual(input.today.hourly[10].price, 0.2);
+  assert.strictEqual(input.today.hourly[11].price, -0.02);
   assert.strictEqual(input.today.hourly[10].mined, 1);
-  const bars = buildModel(input).chart.bars;
-  assert.ok(Math.abs(bars[10].cents - 20) < 1e-9, 'bar 10 cents ' + bars[10].cents);
-  assert.ok(Math.abs(bars[11].cents + 2) < 1e-9, 'bar 11 cents ' + bars[11].cents);
+  const b = buildModel(input).chart.bars[10];
+  assert.ok(Math.abs(b.watts - 800) < 1e-9, 'watts from kWh, not price: ' + b.watts);
+  assert.strictEqual(buildModel(input).chart.bars[11].watts, null, 'price but no kWh row: no bar');
 });
 door('hourly rows add up into days; a day with no rows is null, a counter with no rows is null (never a zero)', () => {
   const counters = {};
@@ -339,18 +334,17 @@ const render = card.render;
 const withPower = (input, power) => Object.assign({}, input, { power: power });
 const usedLines = (m) => (render(m).match(/<p class="used">[^<]*<\/p>/g) || []).map((x) => x.replace(/<\/?p[^>]*>/g, ''));
 
-door('price missing: the price section is grey bars and nothing else - no note, no not measured, no error', () => {
+door('price missing: the Power today section is bars and nothing else - no note, no not measured, no error', () => {
   const s = render(buildModel(F.price_missing.input));
-  const i = s.indexOf('Price today'), j = s.indexOf('This week', i);
-  assert.ok(i > 0 && j > i, 'price section located');
+  const i = s.indexOf('Power today'), j = s.indexOf('This week', i);
+  assert.ok(i > 0 && j > i, 'power section located');
   const block = s.slice(i, j);
-  assert.ok(block.indexOf('class="note"') < 0, 'no note element in the price section');
-  assert.ok(!/not measured/i.test(block), 'no not measured in the price section');
-  assert.ok(!/error/i.test(block), 'no error in the price section');
-  assert.ok(block.indexOf('<svg') >= 0, 'the hour bars still draw');
+  assert.ok(block.indexOf('class="note') < 0, 'no note element in the power section');
+  assert.ok(!/not measured/i.test(block), 'no not measured in the power section');
+  assert.ok(!/error/i.test(block), 'no error in the power section');
+  assert.ok(block.indexOf('data-piece="solar"') >= 0, 'the hour bars draw');
   assert.ok(/Price is not measured yet\./.test(s), 'the Today sentence still carries the off fact, outside this block');
 });
-
 door('power: both meters draw on one line, whole watts, miner first', () => {
   assert.deepStrictEqual(usedLines(buildModel(withPower(F.winter.input, { miner: 3250.4, plug: 3179.6 }))),
     ['2.6 kWh used', 'Miner 3250 W · Plug 3180 W']);
@@ -392,90 +386,114 @@ door('power: loadInput reads live states - unavailable/unknown/blank are null, 3
   });
 });
 
-// ---------- 10. silver source bars: each mined hour's bar splits by that hour's own counters
-function hourInput(parts, price) {
-  const counters = {}, pr = {};
+// ---------- 11. Power today (AVALON-MENU-17): bars = the hour's average watts, filled by source
+function hourInput(parts, now) {
+  const counters = {};
   Object.keys(parts).forEach((k) => { counters[PFX + k] = [{ start: H(25, 10), change: parts[k] }]; });
-  pr['sensor.amber_haberfield_general_price'] = [{ start: H(25, 10), mean: price === undefined ? 0.2 : price }, { start: H(25, 11), mean: 0.2 }];
-  return statsToInput(counters, pr, {}, NOW);
+  return statsToInput(counters, {}, {}, now || NOW);
 }
 const FULL = { kwh: 1, hours: 1, solar_kwh: 0.4, battery_kwh: 0.2, grid_ren_kwh: 0.1, grid_other_kwh: 0.3, grid_unsplit_kwh: 0, unattributed_kwh: 0, cost_cents: 20, cost_unknown_kwh: 0 };
-door('bar split: an hour with all sources gets its slices bottom to top, solar, battery, grid renewable, grid not', () => {
-  const b = buildModel(hourInput(FULL)).chart.bars[10];
-  assert.deepStrictEqual(b.split.map((s) => s.id), ['solar', 'battery', 'grid_renewable', 'grid_other']);
-  assert.deepStrictEqual(b.split.map((s) => Math.round(s.share * 100)), [40, 20, 10, 30]);
-  assert.ok(Math.abs(b.split.reduce((t, s) => t + s.share, 0) - 1) < 1e-9);
-});
-door('bar split: an hour with no row, or no kWh, has no split (plain purple, unmined stays grey)', () => {
-  const bars = buildModel(hourInput(FULL)).chart.bars;
-  assert.strictEqual(bars[11].split, null, 'hour with a price and no counters');
-  assert.strictEqual(bars[3].split, null);
-  const z = buildModel(hourInput({ kwh: 0, hours: 1, solar_kwh: 0, battery_kwh: 0, grid_ren_kwh: 0, grid_other_kwh: 0 })).chart.bars[10];
-  assert.strictEqual(z.split, null);
-});
-door('bar split: more than 5% unattributed in the hour = no split; exactly 5% still splits', () => {
-  const over = Object.assign({}, FULL, { unattributed_kwh: 0.06, solar_kwh: 0.34 });
-  assert.strictEqual(buildModel(hourInput(over)).chart.bars[10].split, null);
-  const edge = Object.assign({}, FULL, { unattributed_kwh: 0.05, solar_kwh: 0.35 });
-  assert.ok(buildModel(hourInput(edge)).chart.bars[10].split, '5% sits on the line and splits, as the ring does');
-});
-door('bar split: more than 5% grid unsplit = one dashed grid block after solar and battery', () => {
-  const p = Object.assign({}, FULL, { grid_ren_kwh: 0.05, grid_other_kwh: 0.15, grid_unsplit_kwh: 0.2 });
-  const s = buildModel(hourInput(p)).chart.bars[10].split;
-  assert.deepStrictEqual(s.map((x) => x.id), ['solar', 'battery', 'grid']);
-  assert.strictEqual(s[2].dashed, true);
-  assert.ok(Math.abs(s[2].share - 0.4) < 1e-9);
-});
-door('bar split: a source counter the hour has no row for = no split (never a guessed zero)', () => {
-  const p = Object.assign({}, FULL); delete p.battery_kwh;
-  assert.strictEqual(buildModel(hourInput(p)).chart.bars[10].split, null);
-});
-const rectsOf = (svg, fill) => (svg.match(new RegExp('<rect [^>]*fill="' + fill + '"[^>]*>', 'g')) || []);
+const pieceRects = (svg, hour) => (svg.match(new RegExp('<rect [^>]*data-hour="' + hour + '"[^>]*>', 'g')) || []);
 const attr = (tag, a) => parseFloat(new RegExp(' ' + a + '="([-0-9.]+)"').exec(tag)[1]);
-door('render: a split hour draws four stacked rects, solar lowest; silver replaces the old grey; no split draws purple', () => {
-  const svg = render(buildModel(hourInput(FULL)));
-  const solar = rectsOf(svg, '#f0a030').filter((t) => attr(t, 'width') < 20 && attr(t, 'height') > 3);
-  const batt = rectsOf(svg, '#30e0e8'), ren = rectsOf(svg, '#50dc8c'), oth = rectsOf(svg, '#b4bfd0');
-  const barRect = (list) => list.filter((t) => attr(t, 'x') === attr(solar[0], 'x') && !/rx=/.test(t))[0];
-  const [a, b, c, d] = [solar[0], barRect(batt), barRect(ren), barRect(oth)];
-  assert.ok(a && b && c && d, 'four slice rects in the hour-10 column');
-  assert.ok(attr(a, 'y') > attr(b, 'y') && attr(b, 'y') > attr(c, 'y') && attr(c, 'y') > attr(d, 'y'), 'solar sits lowest');
-  assert.ok(Math.abs(attr(a, 'y') + attr(a, 'height') - (attr(d, 'y') + attr(d, 'height') + attr(a, 'height') + attr(b, 'height') + attr(c, 'height'))) < 0.5, 'slices are contiguous');
-  assert.ok(svg.indexOf('#7a8699') === -1, 'old not-renewable grey is gone from the drawn card');
-  const bad = Object.assign({}, FULL, { unattributed_kwh: 0.5 });
-  const cs = {};   // hour 10 is 50% unattributed, but a clean 19 kWh hour keeps the whole day under the 5% line, so the bars still draw
-  Object.keys(bad).forEach((k) => { cs[PFX + k] = [{ start: H(25, 10), change: bad[k] }, { start: H(25, 12), change: { kwh: 19, hours: 1, solar_kwh: 19, cost_cents: 0 }[k] || 0 }]; });
-  const plain = render(buildModel(statsToInput(cs, { 'sensor.amber_haberfield_general_price': [{ start: H(25, 10), mean: 0.2 }, { start: H(25, 12), mean: 0.2 }] }, {}, NOW)));
-  assert.ok(/rx="1.5" fill="#a78bfa"/.test(plain), 'over 5% unattributed draws plain purple');
-});
-door('render: dashed grid hour draws a dashed stroke; an unmined hour keeps the grey price bar only', () => {
-  const p = Object.assign({}, FULL, { grid_ren_kwh: 0.05, grid_other_kwh: 0.15, grid_unsplit_kwh: 0.2 });
-  const svg = render(buildModel(hourInput(p)));
-  assert.ok(/stroke-dasharray="3 2"/.test(svg));
-  const noMine = render(buildModel(hourInput({ kwh: 1, solar_kwh: 1, battery_kwh: 0, grid_ren_kwh: 0, grid_other_kwh: 0 })));
-  assert.strictEqual(rectsOf(noMine, '#f0a030').filter((t) => attr(t, 'width') < 20).length, 0, 'hours 0 = not mined = no coloured bar');
-});
+const sattr = (tag, a) => new RegExp(' ' + a + '="([^"]*)"').exec(tag)[1];
+const tickY = (svg, t) => attr(new RegExp('<line [^>]*data-tick="' + t + '"[^>]*>').exec(svg)[0], 'y1');
+const pkey = (svg) => { const m = /<p class="note pkey">(.*?)<\/p>/.exec(svg); return m ? m[1].replace(/<[^>]+>/g, '|').split('|').filter(Boolean) : null; };
+const near = (x, y, e) => Math.abs(x - y) < e;
 
-door('render: a negative-price split hour stacks down from the zero line: solar, battery, grid renewable, grid not, no gaps', () => {
-  const m = buildModel(hourInput(FULL, -0.05));
-  assert.strictEqual(m.chart.bars[10].cents, -5, 'hour 10 is -5c');
-  assert.deepStrictEqual(m.chart.bars[10].split.map((s) => s.id), ['solar', 'battery', 'grid_renewable', 'grid_other']);
+door('D1: a 0 W hour has no bar and no rect', () => {
+  const m = buildModel(F.power_gaps.input);
+  assert.strictEqual(m.chart.bars[3].watts, 0, 'the row says 0 kWh');
+  assert.deepStrictEqual(m.chart.bars[3].pieces, []);
+  assert.strictEqual(pieceRects(render(m), 3).length, 0);
+  const z = buildModel(hourInput({ kwh: 0, hours: 0, solar_kwh: 0, battery_kwh: 0, grid_ren_kwh: 0, grid_other_kwh: 0 }));
+  assert.deepStrictEqual(z.chart.bars[10].pieces, []);
+  assert.strictEqual(pieceRects(render(z), 10).length, 0);
+});
+door('D2: 0.412 kWh draws a 412 W bar whose top sits between the 400 and 800 gridlines', () => {
+  const m = buildModel(F.power_gaps.input);
+  assert.ok(near(m.chart.bars[11].watts, 412, 1e-6), 'watts ' + m.chart.bars[11].watts);
   const svg = render(m);
-  const solar = rectsOf(svg, '#f0a030').filter((t) => attr(t, 'width') < 20 && attr(t, 'height') > 3);
-  const batt = rectsOf(svg, '#30e0e8'), ren = rectsOf(svg, '#50dc8c'), oth = rectsOf(svg, '#b4bfd0');
-  const barRect = (list) => list.filter((t) => attr(t, 'x') === attr(solar[0], 'x') && !/rx=/.test(t))[0];
-  const [a, b, c, d] = [solar[0], barRect(batt), barRect(ren), barRect(oth)];
-  assert.ok(a && b && c && d, 'four slice rects in the hour-10 column');
-  const grey = rectsOf(svg, '#566275').filter((t) => Math.abs(attr(t, 'x') - attr(a, 'x')) < 0.01)[0];
-  assert.ok(grey, 'grey price rect in the hour-10 column');
-  const near = (x, y) => Math.abs(x - y) < 0.5;
-  assert.ok(near(attr(a, 'y'), attr(grey, 'y')), 'solar top sits on the zero line (the grey rect top on a negative hour)');
-  assert.ok(attr(a, 'y') < attr(b, 'y') && attr(b, 'y') < attr(c, 'y') && attr(c, 'y') < attr(d, 'y'), 'running down: solar, battery, grid renewable, grid not');
-  assert.ok(near(attr(a, 'y') + attr(a, 'height'), attr(b, 'y')), 'solar meets battery');
-  assert.ok(near(attr(b, 'y') + attr(b, 'height'), attr(c, 'y')), 'battery meets grid renewable');
-  assert.ok(near(attr(c, 'y') + attr(c, 'height'), attr(d, 'y')), 'grid renewable meets grid not');
-  assert.ok(near(attr(d, 'y') + attr(d, 'height'), attr(grey, 'y') + attr(grey, 'height')), 'the last slice ends on the grey rect bottom');
-  assert.ok(Math.abs(attr(a, 'height') / attr(d, 'height') - 4 / 3) < 0.1, 'solar to grid-not height is 4:3');
+  const top = Math.min.apply(null, pieceRects(svg, 11).map((t) => attr(t, 'y')));
+  assert.ok(top < tickY(svg, 400) && top > tickY(svg, 800), 'top ' + top + ' between ' + tickY(svg, 800) + ' and ' + tickY(svg, 400));
+  assert.ok(near(m.chart.bars[10].watts, 610, 1e-6) && near(m.chart.bars[13].watts, 120, 1e-6), '610 W and 120 W hours');
+});
+door('D3: a grid-unsplit hour draws a solid #5f6c84 rect; the key names "Grid, mix not known" only', () => {
+  const m = buildModel(hourInput(Object.assign({}, FULL, { grid_ren_kwh: 0.05, grid_other_kwh: 0.15, grid_unsplit_kwh: 0.2 })));
+  assert.deepStrictEqual(m.chart.bars[10].pieces.map((p) => p.id), ['solar', 'battery', 'grid_renewable', 'grid_other', 'grid_unsplit']);
+  assert.deepStrictEqual(m.chart.notKnown, ['grid_unsplit']);
+  const svg = render(m);
+  const r = pieceRects(svg, 10).filter((t) => /data-piece="grid_unsplit"/.test(t));
+  assert.strictEqual(r.length, 1);
+  assert.strictEqual(sattr(r[0], 'fill'), '#5f6c84');
+  assert.ok(!/stroke-dasharray/.test(r[0]), 'solid, not dashed');
+  assert.deepStrictEqual(pkey(svg), ['Grid, mix not known']);
+});
+door('D4: an unattributed hour draws a dashed rect with no fill; the key names "Source not known" only; a null source counter = one full-height piece', () => {
+  const m = buildModel(hourInput(Object.assign({}, FULL, { solar_kwh: 0.3, unattributed_kwh: 0.1 })));
+  assert.deepStrictEqual(m.chart.bars[10].pieces.map((p) => p.id), ['solar', 'battery', 'grid_renewable', 'grid_other', 'unattributed']);
+  assert.deepStrictEqual(m.chart.notKnown, ['unattributed']);
+  const svg = render(m);
+  const r = pieceRects(svg, 10).filter((t) => /data-piece="unattributed"/.test(t));
+  assert.strictEqual(r.length, 1);
+  assert.strictEqual(sattr(r[0], 'fill'), 'none');
+  assert.ok(/stroke-dasharray="3 2.5"/.test(r[0]), 'dashed outline');
+  assert.deepStrictEqual(pkey(svg), ['Source not known']);
+  const p = Object.assign({}, FULL); delete p.battery_kwh;
+  const n = buildModel(hourInput(p)).chart.bars[10];
+  assert.deepStrictEqual(n.pieces.map((x) => x.id), ['unattributed']);
+  assert.ok(near(n.pieces[0].watts, n.watts, 1e-9) && near(n.watts, 1000, 1e-9), 'full height, 1000 W');
+});
+door('D5: for every bar the pieces add up to the watts, and in the SVG the rect heights add up to the bar height', () => {
+  let checked = 0;
+  Object.keys(F).forEach((k) => {
+    const m = buildModel(F[k].input), svg = render(m);
+    m.chart.bars.forEach((b, i) => {
+      if (!b.pieces.length) return;
+      checked++;
+      assert.ok(near(b.pieces.reduce((t, p) => t + p.watts, 0), b.watts, 1e-6), k + ' hour ' + i + ' model sum');
+      const rs = pieceRects(svg, i);
+      assert.strictEqual(rs.length, b.pieces.length, k + ' hour ' + i + ' rect count');
+      const sum = rs.reduce((t, r) => t + attr(r, 'height'), 0);
+      const yTop = Math.min.apply(null, rs.map((r) => attr(r, 'y')));
+      const yBot = Math.max.apply(null, rs.map((r) => attr(r, 'y') + attr(r, 'height')));
+      assert.ok(near(sum, yBot - yTop, 0.2), k + ' hour ' + i + ': heights ' + sum + ' vs bar ' + (yBot - yTop));
+      assert.ok(near(yBot, tickY(svg, 0), 0.2), k + ' hour ' + i + ': bar sits on 0 W');
+    });
+  });
+  assert.ok(checked >= 20, 'bars checked: ' + checked);
+});
+door('D5b: kWh the six counters do not account for is drawn as source not known, so the pieces reach the top', () => {
+  const b = buildModel(hourInput(Object.assign({}, FULL, { grid_other_kwh: 0.2 }))).chart.bars[10];
+  assert.deepStrictEqual(b.pieces.map((p) => p.id), ['solar', 'battery', 'grid_renewable', 'grid_other', 'unattributed']);
+  assert.ok(near(b.pieces[4].watts, 100, 1e-6), 'the missing 0.1 kWh: ' + b.pieces[4].watts);
+});
+door('D6: a day with neither not-known piece draws no key line', () => {
+  ['cloudy', 'sunny', 'winter'].forEach((k) => {
+    const m = buildModel(F[k].input);
+    assert.deepStrictEqual(m.chart.notKnown, [], k);
+    assert.strictEqual(pkey(render(m)), null, k);
+  });
+  const g = render(buildModel(F.power_gaps.input));
+  assert.deepStrictEqual(pkey(g), ['Grid, mix not known', 'Source not known'], 'gaps day names both');
+});
+door('D8: the live hour at hh:20 holding 0.267 kWh reads 801 W (0.267 x 3), not 267 W; floor 5 minutes', () => {
+  const at = (min) => new Date(2026, 10, 25, 10, min, 0);
+  const b = buildModel(hourInput({ kwh: 0.267, hours: 0.333, solar_kwh: 0.267, battery_kwh: 0, grid_ren_kwh: 0, grid_other_kwh: 0 }, at(20))).chart.bars[10];
+  assert.ok(near(b.watts, 801, 1e-6), 'watts ' + b.watts);
+  assert.ok(near(b.pieces[0].watts, 801, 1e-6), 'pieces scale with the bar');
+  const f = buildModel(hourInput({ kwh: 0.01, hours: 0.01, solar_kwh: 0.01, battery_kwh: 0, grid_ren_kwh: 0, grid_other_kwh: 0 }, at(0))).chart.bars[10];
+  assert.ok(near(f.watts, 120, 1e-6), 'hh:00 divides by 5 minutes: ' + f.watts);
+  const done = buildModel(hourInput({ kwh: 0.267, hours: 0.333, solar_kwh: 0.267, battery_kwh: 0, grid_ren_kwh: 0, grid_other_kwh: 0 }, new Date(2026, 10, 25, 11, 20, 0))).chart.bars[10];
+  assert.ok(near(done.watts, 267, 1e-6), 'a finished hour is not scaled: ' + done.watts);
+});
+door('D9: 0.95 kWh (950 W) is clamped to the axis top, the model keeps 950', () => {
+  const m = buildModel(hourInput(Object.assign({}, FULL, { kwh: 0.95, solar_kwh: 0.35 })));
+  assert.ok(near(m.chart.bars[10].watts, 950, 1e-6));
+  const svg = render(m), rs = pieceRects(svg, 10);
+  const yTop = Math.min.apply(null, rs.map((r) => attr(r, 'y')));
+  const top880 = tickY(svg, 0) - (tickY(svg, 0) - tickY(svg, 800)) * 880 / 800;
+  assert.ok(near(yTop, top880, 0.2), 'top ' + yTop + ' vs axis top ' + top880);
+  assert.ok(yTop >= 0, 'inside the SVG');
 });
 
 Promise.all(pending).then(() => {

@@ -211,86 +211,52 @@
   }
 
   // ---------------------------------------------------------------- chart
+  // Power today (AVALON-MENU-17, Todd 30/11): one bar per hour = the miner's average watts that hour,
+  // filled by where the power came from. No price on the chart.
 
-  // One hour's source split, by the ring's rules (analyse), from that hour's own counters.
-  // null = plain purple: no kWh, a source unread, or more than the threshold unattributed.
-  // Slices are shares of the mined part of the bar, bottom to top. More than the threshold of grid kWh
-  // unsplit into renewable and not = one dashed grid block, as the ring draws it.
-  function hourSplit(src, thr) {
-    if (!src) return null;
-    var kwh = num(src.kwh);
-    var solar = num(src.solar_kwh), battery = num(src.battery_kwh);
-    var gridRen = num(src.grid_ren_kwh), gridOther = num(src.grid_other_kwh);
-    var gridUnsplit = orZero(src.grid_unsplit_kwh), unattributed = orZero(src.unattributed_kwh);
-    if (kwh === null || kwh <= 0) return null;
-    if (solar === null || battery === null || gridRen === null || gridOther === null) return null;
-    if (unattributed / kwh > thr) return null;
-    var renMissing = gridUnsplit / kwh > thr;
-    var denom = kwh - unattributed - (renMissing ? 0 : gridUnsplit);
-    if (denom <= 0) return null;
-    var slices = [];
-    function push(id, share, dashed) {
-      if (share > 0) {
-        var s = { id: id, share: share };
-        if (dashed) s.dashed = true;
-        slices.push(s);
-      }
+  var PIECE_IDS = ['solar', 'battery', 'grid_renewable', 'grid_other', 'grid_unsplit', 'unattributed'];
+  var PIECE_SRC = ['solar_kwh', 'battery_kwh', 'grid_ren_kwh', 'grid_other_kwh', 'grid_unsplit_kwh', 'unattributed_kwh'];
+  var NOT_KNOWN = ['grid_unsplit', 'unattributed'];
+  var LIVE_FLOOR_H = 5 / 60;       // the live hour divides by at least 5 minutes
+
+  // One hour's bar. perH = hours the counters cover (1, or the part of the live hour gone so far).
+  // Pieces are as logged, bottom to top, no threshold, no rescaling. Whatever kWh the six counters
+  // do not account for is "source not known", so the pieces always reach the bar's top.
+  function hourSplit(src, perH) {
+    var kwh = src ? num(src.kwh) : null;
+    if (kwh === null || kwh <= 0) return { watts: kwh === null ? null : 0, pieces: [] };
+    var k = 1000 / perH;
+    var watts = kwh * k;
+    for (var i = 0; i < 4; i++) {
+      if (num(src[PIECE_SRC[i]]) === null) return { watts: watts, pieces: [{ id: 'unattributed', watts: watts }] };
     }
-    push('solar', solar / denom);
-    push('battery', battery / denom);
-    if (renMissing) {
-      push('grid', (gridRen + gridOther + gridUnsplit) / denom, true);
-    } else {
-      push('grid_renewable', gridRen / denom);
-      push('grid_other', gridOther / denom);
-    }
-    return slices.length ? slices : null;
+    var pieces = [], sum = 0;
+    PIECE_IDS.forEach(function (id, j) {
+      var v = orZero(src[PIECE_SRC[j]]) * k;
+      if (j === 5) v += Math.max(0, watts - sum - v);
+      if (v > 0) { pieces.push({ id: id, watts: v }); sum += v; }
+    });
+    return { watts: watts, pieces: pieces };
   }
 
-  function niceRange(cents) {
-    var min = Math.min.apply(null, cents), max = Math.max.apply(null, cents);
-    var lo = Math.min(-8, Math.floor(min) - 2);
-    var hi = Math.max(52, Math.ceil(max) + 6);
-    var ticks = [];
-    for (var t = Math.ceil((lo + 2) / 20) * 20; t <= hi - 2; t += 20) ticks.push(t);
-    return { lo: lo, hi: hi, ticks: ticks };
-  }
-
-  function buildChart(today, an, cfg) {
+  function buildChart(today) {
     var hourly = today && today.hourly && today.hourly.length === 24 ? today.hourly : null;
-    var bars = [];
-    var priced = 0;
+    var live = today && typeof today.liveHour === 'number' ? today.liveHour : -1;
+    var liveH = today && num(today.liveFrac) !== null ? Math.max(today.liveFrac, LIVE_FLOOR_H) : 1;
+    var bars = [], seen = {};
     for (var h = 0; h < 24; h++) {
       var src = hourly ? hourly[h] : null;
-      var p = src ? num(src.price) : null;
-      var cents = p === null ? null : Math.round(p * 100 * 1e4) / 1e4;   // Amber is $/kWh, the model works in cents
-      if (cents !== null) priced++;
-      bars.push({ hour: h, cents: cents, mined: src && num(src.mined) !== null ? clamp01(src.mined) : 0, split: hourSplit(src, cfg.nm_threshold + EPS) });
+      var hs = hourSplit(src, h === live ? liveH : 1);
+      hs.pieces.forEach(function (p) { if (NOT_KNOWN.indexOf(p.id) >= 0 && p.watts >= 1) seen[p.id] = true; });
+      bars.push({ hour: h, watts: hs.watts, pieces: hs.pieces, mined: src && num(src.mined) !== null ? clamp01(src.mined) : 0 });
     }
-    var barsOk = priced > 0 && (an.src === 'ok' ? an.priceOk : an.src === 'dash');
-
-    if (!barsOk) {
-      return { kind: 'strip', note: null, bars: bars, paid: null, paidText: null, lowest: null, highest: null, lo: null, hi: null, ticks: [] };
-    }
-
-    var cs = [];
-    bars.forEach(function (b) { if (b.cents !== null) cs.push(b.cents); });
-    var range = niceRange(cs);
-    var lowC = Math.min.apply(null, cs), highC = Math.max.apply(null, cs);
-    var lowH = bars.filter(function (b) { return b.cents === lowC; })[0].hour;
-    var highH = bars.filter(function (b) { return b.cents === highC; })[0].hour;
-    var paid = an.state === 'off' ? null : Math.round(an.paid * 1e4) / 1e4;
     return {
-      kind: 'bars',
+      kind: hourly ? 'bars' : 'strip',
       note: null,
       bars: bars,
-      paid: paid,
-      paidText: paid === null ? null : 'average ' + fmtCents(paid),
-      lowest: { hour: lowH, cents: lowC, text: 'lowest ' + round(lowC) + 'c' },
-      highest: { hour: highH, cents: highC, text: 'highest ' + round(highC) + 'c' },
-      lo: range.lo,
-      hi: range.hi,
-      ticks: range.ticks
+      notKnown: NOT_KNOWN.filter(function (id) { return seen[id]; }),
+      top: 880,
+      ticks: [0, 400, 800]
     };
   }
 
@@ -341,7 +307,7 @@
         kwhText: NM,
         ring: an.ring,
         centre: { text: DASH, sub: 'avg c/kWh', dim: true },
-        chart: buildChart(null, { src: 'nm' }, cfg),
+        chart: buildChart(null),
         week: week,
         sentence: 'Home Assistant has no figures for today yet.',
         power: input.power || null
@@ -356,7 +322,7 @@
       centre: an.priceOk
         ? { text: fmtCents(an.paid), sub: 'avg c/kWh', dim: false }
         : { text: DASH, sub: 'avg c/kWh', dim: true },
-      chart: buildChart(today, an, cfg),
+      chart: buildChart(today),
       week: week,
       sentence: sentenceFor(an),
       power: input.power || null
@@ -371,7 +337,8 @@
   var C = {
     BG: '#0a1224', TEXT: '#e8eef8', DIMC: '#8a9bb4', MUTED: '#566275', HEAD: '#ffffff',
     GREEN: '#5ee08e', PRICE_OFF: '#566275', TRACK: 'rgba(255,255,255,0.06)',
-    SOLAR: '#f0a030', BATT: '#30e0e8', REN: '#50dc8c', NOTREN: '#b4bfd0', HEAT: '#e83e5c', INNER: '#a78bfa'
+    SOLAR: '#f0a030', BATT: '#30e0e8', REN: '#50dc8c', NOTREN: '#b4bfd0', HEAT: '#e83e5c', INNER: '#a78bfa',
+    UNSPLIT: '#5f6c84'
   };
   var CARD_W = 600;
   var CHART_W = CARD_W - 42;
@@ -518,69 +485,49 @@
     return runs;
   }
 
-  function frame(w, h, lo, hi, ticks, padL, padR, padB, top) {
+  var PIECE_COLOUR = { solar: C.SOLAR, battery: C.BATT, grid_renewable: C.REN, grid_other: C.NOTREN, grid_unsplit: C.UNSPLIT };
+  var NOT_KNOWN_LABEL = { grid_unsplit: 'Grid, mix not known', unattributed: 'Source not known' };
+
+  // One bar per hour, height = the hour's average watts on a fixed 0-880 W axis, filled by source, solar lowest.
+  // "Source not known" is a dashed outline with no fill, the card's mark for not measured (menu17.py).
+  function barsChart(chart) {
+    var w = CHART_W, h = 170, padL = 46, padR = 16, padB = 20, top = 26;
+    var base = h - padB;
     var X = function (t) { return padL + t * (w - padL - padR) / 24.0; };
-    var Y = function (c) { return top + (hi - c) / (hi - lo) * (h - padB - top); };
+    var Y = function (v) { return base - Math.min(Math.max(v, 0), chart.top) / chart.top * (base - top); };
     var o = ['<svg width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '" role="img">'];
-    ticks.forEach(function (t) {
-      o.push('<line x1="' + padL + '" y1="' + f1(Y(t)) + '" x2="' + (w - padR) + '" y2="' + f1(Y(t)) + '" stroke="rgba(255,255,255,0.075)"/>');
-      o.push('<text x="' + (padL - 6) + '" y="' + f1(Y(t) + 4) + '" text-anchor="end" font-size="11" fill="' + C.DIMC + '">' + t + 'c</text>');
+    chart.ticks.forEach(function (t) {
+      o.push('<line x1="' + padL + '" y1="' + f1(Y(t)) + '" x2="' + (w - padR) + '" y2="' + f1(Y(t)) + '" stroke="rgba(255,255,255,' + (t === 0 ? '0.16' : '0.075') + ')" data-tick="' + t + '"/>');
+      o.push('<text x="' + (padL - 6) + '" y="' + f1(Y(t) + 4) + '" text-anchor="end" font-size="11" fill="' + C.DIMC + '">' + t + ' W</text>');
     });
     [[0, '12am', 'start'], [6, '6am', 'middle'], [12, '12pm', 'middle'], [18, '6pm', 'middle'], [24, '12am', 'end']].forEach(function (p) {
       o.push('<text x="' + f1(X(p[0])) + '" y="' + (h - 4) + '" text-anchor="' + p[2] + '" font-size="11" fill="' + C.DIMC + '">' + p[1] + '</text>');
     });
-    return { o: o, X: X, Y: Y };
-  }
-
-  // One bar per hour, height = price. Grey bar for the hour, purple over the part of the hour it mined.
-  function barsChart(chart) {
-    var w = CHART_W, h = 170;
-    var fr = frame(w, h, chart.lo, chart.hi, chart.ticks, 32, 104, 20, 16);
-    var X = fr.X, Y = fr.Y, o = fr.o;
     var gap = 2.0;
-    var runs = ranges(chart.bars);
     chart.bars.forEach(function (b, i) {
-      if (b.cents === null) return;
-      var y0 = Math.min(Y(b.cents), Y(0)), y1 = Math.max(Y(b.cents), Y(0));
-      var hh = Math.max(y1 - y0, 2);
-      o.push('<rect x="' + f1(X(i) + gap / 2) + '" y="' + f1(y0) + '" width="' + f1(X(i + 1) - X(i) - gap) + '" height="' + f1(hh) + '" rx="1.5" fill="' + C.PRICE_OFF + '" fill-opacity=".45"/>');
-      var lo = 0, hi = 0;
-      runs.forEach(function (r) {
-        var a = Math.max(r[0], i), z = Math.min(r[1], i + 1);
-        if (z > a) { lo = a; hi = z; }
+      if (!b.pieces.length) return;
+      var xa = X(i) + gap / 2, bw = X(i + 1) - X(i) - gap;
+      var hh = base - Y(b.watts), k = hh / b.watts, yb = base;
+      b.pieces.forEach(function (p) {
+        var sh = p.watts * k;
+        var at = ' x="' + f1(xa) + '" y="' + f2(yb - sh) + '" width="' + f1(bw) + '" height="' + f2(sh) + '" data-hour="' + i + '" data-piece="' + p.id + '"';
+        o.push(p.id === 'unattributed'
+          ? '<rect' + at + ' fill="none" stroke="' + C.DIMC + '" stroke-width="1" stroke-dasharray="3 2.5"/>'
+          : '<rect' + at + ' fill="' + PIECE_COLOUR[p.id] + '"/>');
+        yb -= sh;
       });
-      if (hi > lo) {
-        var xa = X(lo) + gap / 2, xb = X(hi) - gap / 2;
-        var bw = Math.max(xb - xa, 1.5);
-        if (!b.split) {
-          o.push('<rect x="' + f1(xa) + '" y="' + f1(y0) + '" width="' + f1(bw) + '" height="' + f1(hh) + '" rx="1.5" fill="' + C.INNER + '"/>');
-        } else {
-          // the first slice sits on the zero line: bottom-up for a priced hour, top-down for a negative one
-          var neg = b.cents < 0, yAt = neg ? y0 : y1;
-          b.split.forEach(function (s) {
-            var sh = s.share * hh;
-            if (!neg) yAt -= sh;
-            o.push('<rect x="' + f1(xa) + '" y="' + f1(yAt) + '" width="' + f1(bw) + '" height="' + f1(sh) + '" fill="' + SLICE_COLOUR[s.id] + '"' +
-              (s.dashed ? ' fill-opacity=".35" stroke="' + SLICE_COLOUR[s.id] + '" stroke-width="1" stroke-dasharray="3 2"' : '') + '/>');
-            if (neg) yAt += sh;
-          });
-        }
-      }
-    });
-    if (chart.paid !== null) {
-      var y = Y(chart.paid);
-      o.push('<line x1="' + f1(X(0)) + '" y1="' + f1(y) + '" x2="' + f1(X(24) + 6) + '" y2="' + f1(y) + '" stroke="' + C.BG + '" stroke-width="3.5" stroke-dasharray="5 4"/>');
-      o.push('<line x1="' + f1(X(0)) + '" y1="' + f1(y) + '" x2="' + f1(X(24) + 6) + '" y2="' + f1(y) + '" stroke="' + C.HEAD + '" stroke-width="1.5" stroke-dasharray="5 4"/>');
-      o.push('<text x="' + f1(X(24) + 10) + '" y="' + f1(y + 4.5) + '" font-size="13" font-weight="700" fill="' + C.HEAD + '" style="' + SANS + '">' + esc(chart.paidText) + '</text>');
-    }
-    [[chart.highest, -7, false], [chart.lowest, 15, true]].forEach(function (p) {
-      var m = p[0];
-      var x = Math.min(Math.max(X(m.hour + 0.5), X(0) + 34), X(24) - 34);
-      var yy = p[2] ? Y(Math.min(0, m.cents)) + 13 : Y(m.cents) + p[1];
-      o.push('<text x="' + f1(x) + '" y="' + f1(yy) + '" text-anchor="middle" font-size="11" fill="' + C.TEXT + '">' + esc(m.text) + '</text>');
     });
     o.push('</svg>');
-    return o.join('');
+    var vis = o.join('');
+    if (!chart.notKnown.length) return vis;
+    var key = chart.notKnown.map(function (id, n) {
+      var gapL = 'margin:0 6px 0 ' + (n ? 18 : 0) + 'px';
+      var sw = id === 'unattributed'
+        ? '<b style="display:inline-block;width:9px;height:9px;border:1px dashed ' + C.DIMC + ';vertical-align:-1px;' + gapL + '"></b>'
+        : '<b style="display:inline-block;width:10px;height:10px;background:' + C.UNSPLIT + ';vertical-align:-1px;' + gapL + '"></b>';
+      return sw + esc(NOT_KNOWN_LABEL[id]);
+    }).join('');
+    return vis + '<p class="note pkey">' + key + '</p>';
   }
 
   // One 24 hour bar, filled where the miner ran. Needs only the miner's own readings.
@@ -622,7 +569,7 @@
     return '<div class="card">' +
       '<div class="hd"><div class="lbl">Mining today</div></div>' +
       '<div class="top"><div class="left">' + keyHtml(model) + '</div>' + donut(200, model.ring, model.centre) + '</div>' +
-      sec('Price today', '', chart) +
+      sec('Power today', '', chart) +
       sec('This week', '', weekHtml(model)) +
       sec('Today', '', '<p class="one">' + esc(model.sentence) + '</p>') +
       '</div>';
@@ -716,7 +663,11 @@
 
     var week = days.map(dayOrNull);
     var today = week[todayIndex];
-    if (today) today.hourly = todayHours;
+    if (today) {
+      today.hourly = todayHours;
+      today.liveHour = now.getHours();                                        // the hour still running
+      today.liveFrac = (now.getMinutes() * 60 + now.getSeconds()) / 3600;   // how much of it has gone
+    }
     return { todayIndex: todayIndex, today: today, week: week };
   }
 
