@@ -217,7 +217,7 @@ def main():
         g = by_ts.get(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(end7)))
         record("R7b by header name: the garage window carries the set feed-in price exactly (12.5 c), n_export > 0",
                g is not None and g["site"] == "garage" and g["export_c_avg"] != "" and float(g["export_c_avg"]) == EXPORT_C and 0 < int(g["n_export"]) <= 30,
-               "(%s)" % (g and (g["site"], g["export_c_avg"], g["n_export"])))
+               "(%s)" % repr(g and (g["site"], g["export_c_avg"], g["n_export"])))
         # ---- R6 dedup and R4 retention (the second send is the append that triggers the clean-up)
         dx("python3", "-c", "import os,time\nos.makedirs('/config/avalon_5min',exist_ok=True)\n"
            "for n,d in (('2025-01.csv',400),('2025-04.csv',300)):\n p='/config/avalon_5min/'+n; open(p,'w').write('x\\n'); t=time.time()-d*86400; os.utime(p,(t,t))")
