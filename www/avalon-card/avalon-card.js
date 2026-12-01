@@ -217,7 +217,8 @@
   var PIECE_IDS = ['solar', 'battery', 'grid_renewable', 'grid_other', 'grid_unsplit', 'unattributed'];
   var PIECE_SRC = ['solar_kwh', 'battery_kwh', 'grid_ren_kwh', 'grid_other_kwh', 'grid_unsplit_kwh', 'unattributed_kwh'];
   var NOT_KNOWN = ['grid_unsplit', 'unattributed'];
-  var NOT_KNOWN_MIN_W = 1;         // a not-known piece smaller than this is not drawn, and not keyed
+  var NOT_KNOWN_MIN_W = 1;         // a leftover under this is not drawn; the key names a not-known piece only from this.
+                                   // A logged unattributed piece is still drawn as logged, however small.
 
   // One hour's bar: kWh in the hour x 1000 = average watts. The hour still running has no row yet, so no bar.
   // Pieces are as logged, bottom to top, no threshold, no rescaling, except at the two edges:
@@ -613,7 +614,7 @@
     acc[key] = (acc[key] === undefined ? 0 : acc[key]) + n;
   }
 
-  // Pure. Turns the two statistics replies into buildModel's input. A counter with no rows is null, never 0.
+  // Pure. Turns the statistics reply into buildModel's input. A counter with no rows is null, never 0.
   function statsToInput(counterReply, cfg, now) {
     cfg = cfg || {};
     var prefix = cfg.entity_prefix || LOAD_DEFAULTS.entity_prefix;

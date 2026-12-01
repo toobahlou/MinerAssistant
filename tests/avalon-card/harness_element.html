@@ -38,12 +38,7 @@
       }
       return out;
     }
-    function prices() {
-      var rows = [];
-      if (fx.today && fx.today.hourly) fx.today.hourly.forEach(function (h, i) { if (h.price !== null) rows.push({ start: at(idx, i), mean: h.price }); });
-      return { 'sensor.amber_haberfield_general_price': rows };
-    }
-    var hass = { callWS: function (m) { calls.push(m); return Promise.resolve(m.types[0] === 'change' ? counters() : prices()); } };
+    var hass = { callWS: function (m) { calls.push(m); return Promise.resolve(counters()); } };   // one call: the counters
 
     var el = document.createElement('avalon-card');
     el.setConfig({});
