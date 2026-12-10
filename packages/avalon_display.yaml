@@ -256,9 +256,9 @@ template:
       sh_s: "{{ (s_plus / pool_kw) if attributed else 0 }}"
       sh_b: "{{ (b_plus / pool_kw) if attributed else 0 }}"
       sh_g: "{{ (g_plus / pool_kw) if attributed else 0 }}"
-      solar_kw: "{{ p_kw * sh_s }}"
-      battery_kw: "{{ p_kw * sh_b }}"
-      grid_kw: "{{ p_kw * sh_g }}"
+      solar_kw: "{{ p_kw * (sh_s | float(0)) }}"
+      battery_kw: "{{ p_kw * (sh_b | float(0)) }}"
+      grid_kw: "{{ p_kw * (sh_g | float(0)) }}"
       # ---- rates in kW (or kW x c/kWh = c per hour) ---------------------------
       r_kwh: "{{ p_kw }}"
       r_hours: "{{ 1 if mining else 0 }}"

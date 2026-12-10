@@ -2,7 +2,9 @@
 
     python -I tests/avalon-counters/float_door.py      up, about 4 minutes on the real clock, then remove everything
 
-A rate below 1e-4 renders as 9.8e-05, which HA keeps as TEXT, so dt_h * r_solar raised (06/12, 84 errors).
+A number below 1e-4 renders as 9.8e-05, which HA keeps as TEXT. On 06/12 (84 errors) the miner was idle, so
+0 * "<share>" gave "" and the acc_solar_kwh state template raised. Mining, the same share breaks the
+variables block instead and all eleven counters stop.
 Not run by run_tests.py. Uses source_door.py's stand-ins and container (avalon-p16-src), so never beside it.
 The counter is rounded to 6 dp and one tick of such a share adds under 5e-7 kWh, so it cannot visibly move
 DURING the trickle: there the proof is no render error and last_ts still advancing; it must move up after.
@@ -35,20 +37,40 @@ def ticks():
     return {c: sd.num(((rt.state(rt.ACC + c) or {}).get("attributes") or {}).get("last_ts")) for c in rt.COUNTERS}
 
 
+def idle_dusk():
+    """The 06/12 shape: not mining, so p_kw is int 0, and 0 * "5e-05" (the share as text) is ""."""
+    rt.set_inputs({"power_w": 0})
+    sd.set_profile("idle")
+    all0 = ticks()
+    time.sleep(45)
+    all1 = ticks()
+    err = errors()
+    attributed, share = sd.attr(sd.STATE, "attributed"), sd.num(sd.attr(sd.STATE, "share_solar"))
+    sd.record("not mining: attributed, solar share under 1e-4", attributed is True and share is not None and share < 1e-4,
+              "attributed %r, share_solar %r" % (attributed, share))
+    sd.record("not mining: no template error in the log", not err, "%d error lines%s" % (len(err), ": " + err[0][-170:] if err else ""))
+    frozen = [c for c in rt.COUNTERS if None in (all0[c], all1[c]) or all1[c] - all0[c] < 30]
+    sd.record("not mining: all %d counters keep rendering" % len(rt.COUNTERS), not frozen, "frozen: %s" % (frozen or "none"))
+
+
 def run():
     if not sd.check_standins():
         return
     sd.SD["profiles"]["day"] = {"s": 0.5, "b": 0.0, "g": 0.5, "l": 1.0, "e": 0.5}
-    sd.SD["profiles"]["dusk"] = {"s": 0.00012, "b": 0.0, "g": 1.0, "l": 1.0, "e": 0.00012}
+    sd.SD["profiles"]["dusk"] = {"s": 0.0001, "b": 0.0, "g": 1.0, "l": 1.0, "e": 0.0001}
+    sd.SD["profiles"]["idle"] = {"s": 0.0002, "b": 0.0, "g": 4.0, "l": 4.0, "e": 0.0002}  # share 5e-05, reading itself not under 1e-4
     sd.set_profile("day")
     time.sleep(30)
     day, _ = acc()
     sd.record("daytime: acc_solar_kwh is counting", day is not None and day > 0, "state %s" % day)
+    idle_dusk()
+    seen = len(errors())
+    rt.set_inputs({"power_w": 800})
     sd.set_profile("dusk")
     v0, t0, all0 = *acc(), ticks()
     time.sleep(45)
     v1, t1, all1 = *acc(), ticks()
-    err = errors()
+    err = errors()[seen:]
     share = sd.num(sd.attr(sd.STATE, "share_solar"))
     p = sd.SD["profiles"]["dusk"]
     kw = 0.8 * p["s"] / (p["s"] + p["g"])  # 800 W miner x solar share
