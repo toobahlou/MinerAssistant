@@ -4,10 +4,11 @@
 
 Runs the SHIPPED package in a throwaway HA. It boots WITHOUT the package's command_line and automation blocks
 (plus a stand-in command_line sensor, because the box already has command_line configured), then copies the
-full package in and reloads, so item 3 is proved the way the install does it: reload, no restart.
+full package in and reloads, which proves a FIRST load of those blocks. A box that already has notify.avalon_5min installs by one
+full restart, not a reload: reload keeps the old command.
   R1  every closed window has n = 30; a 0 -> 1000 W step at mid-window averages 500 +/- 34; a set price is exact
   R2  the CSV has the header once and one row per window; counter differences = the kWh feed to 0.001
-  R3  reload with no restart: notify.avalon_5min registers and the first row lands
+  R3  first load by reload: notify.avalon_5min registers and the first row lands (updating a box that has it needs a restart)
   R4  retention: a month file aged 400 days is deleted on the next append, one aged 300 days stays
   R5  sensor.avalon_display_acc_window is in no recorder list and wrote 0 recorder rows
   R6  dedup: the same ts sent twice adds one line, not two

@@ -304,7 +304,7 @@ template:
           {% set dt = as_timestamp(trigger.now) - (this.attributes.last_ts | default(0) | float(0)) %}
           {% set dt_h = dt / 3600 if 0 < dt <= max_gap_s else 0 %}
           {% set base = this.state | float(0) if this.state | is_number else states('sensor.avalon_display_kwh') | float(0) %}
-          {{ (base + dt_h * r_kwh) | round(6) }}
+          {{ (base + dt_h * (r_kwh | float(0))) | round(6) }}
         attributes:
           last_ts: "{{ as_timestamp(trigger.now) }}"
       - name: "Avalon Display Acc Hours"
@@ -316,7 +316,7 @@ template:
           {% set dt = as_timestamp(trigger.now) - (this.attributes.last_ts | default(0) | float(0)) %}
           {% set dt_h = dt / 3600 if 0 < dt <= max_gap_s else 0 %}
           {% set base = this.state | float(0) if this.state | is_number else states('sensor.avalon_display_hours') | float(0) %}
-          {{ (base + dt_h * r_hours) | round(6) }}
+          {{ (base + dt_h * (r_hours | float(0))) | round(6) }}
         attributes:
           last_ts: "{{ as_timestamp(trigger.now) }}"
       - name: "Avalon Display Acc Heat kWh"
@@ -328,7 +328,7 @@ template:
           {% set dt = as_timestamp(trigger.now) - (this.attributes.last_ts | default(0) | float(0)) %}
           {% set dt_h = dt / 3600 if 0 < dt <= max_gap_s else 0 %}
           {% set base = this.state | float(0) if this.state | is_number else states('sensor.avalon_display_heat_kwh') | float(0) %}
-          {{ (base + dt_h * r_heat) | round(6) }}
+          {{ (base + dt_h * (r_heat | float(0))) | round(6) }}
         attributes:
           last_ts: "{{ as_timestamp(trigger.now) }}"
       - name: "Avalon Display Acc Solar kWh"
@@ -342,7 +342,7 @@ template:
           {% set dt = as_timestamp(trigger.now) - (this.attributes.last_ts | default(0) | float(0)) %}
           {% set dt_h = dt / 3600 if 0 < dt <= max_gap_s else 0 %}
           {% set base = this.state | float(0) if this.state | is_number else states('sensor.avalon_display_solar_kwh') | float(0) %}
-          {{ (base + dt_h * r_solar) | round(6) }}
+          {{ (base + dt_h * (r_solar | float(0))) | round(6) }}
         attributes:
           last_ts: "{{ as_timestamp(trigger.now) }}"
       - name: "Avalon Display Acc Battery kWh"
@@ -355,7 +355,7 @@ template:
           {% set dt = as_timestamp(trigger.now) - (this.attributes.last_ts | default(0) | float(0)) %}
           {% set dt_h = dt / 3600 if 0 < dt <= max_gap_s else 0 %}
           {% set base = this.state | float(0) if this.state | is_number else states('sensor.avalon_display_battery_kwh') | float(0) %}
-          {{ (base + dt_h * r_battery) | round(6) }}
+          {{ (base + dt_h * (r_battery | float(0))) | round(6) }}
         attributes:
           last_ts: "{{ as_timestamp(trigger.now) }}"
       - name: "Avalon Display Acc Grid Ren kWh"
@@ -367,7 +367,7 @@ template:
           {% set dt = as_timestamp(trigger.now) - (this.attributes.last_ts | default(0) | float(0)) %}
           {% set dt_h = dt / 3600 if 0 < dt <= max_gap_s else 0 %}
           {% set base = this.state | float(0) if this.state | is_number else states('sensor.avalon_display_grid_ren_kwh') | float(0) %}
-          {{ (base + dt_h * r_ren) | round(6) }}
+          {{ (base + dt_h * (r_ren | float(0))) | round(6) }}
         attributes:
           last_ts: "{{ as_timestamp(trigger.now) }}"
       - name: "Avalon Display Acc Grid Other kWh"
@@ -379,7 +379,7 @@ template:
           {% set dt = as_timestamp(trigger.now) - (this.attributes.last_ts | default(0) | float(0)) %}
           {% set dt_h = dt / 3600 if 0 < dt <= max_gap_s else 0 %}
           {% set base = this.state | float(0) if this.state | is_number else states('sensor.avalon_display_grid_other_kwh') | float(0) %}
-          {{ (base + dt_h * r_other) | round(6) }}
+          {{ (base + dt_h * (r_other | float(0))) | round(6) }}
         attributes:
           last_ts: "{{ as_timestamp(trigger.now) }}"
       - name: "Avalon Display Acc Grid Unsplit kWh"
@@ -391,7 +391,7 @@ template:
           {% set dt = as_timestamp(trigger.now) - (this.attributes.last_ts | default(0) | float(0)) %}
           {% set dt_h = dt / 3600 if 0 < dt <= max_gap_s else 0 %}
           {% set base = this.state | float(0) if this.state | is_number else states('sensor.avalon_display_grid_unsplit_kwh') | float(0) %}
-          {{ (base + dt_h * r_unsplit) | round(6) }}
+          {{ (base + dt_h * (r_unsplit | float(0))) | round(6) }}
         attributes:
           last_ts: "{{ as_timestamp(trigger.now) }}"
       - name: "Avalon Display Acc Unattributed kWh"
@@ -403,7 +403,7 @@ template:
           {% set dt = as_timestamp(trigger.now) - (this.attributes.last_ts | default(0) | float(0)) %}
           {% set dt_h = dt / 3600 if 0 < dt <= max_gap_s else 0 %}
           {% set base = this.state | float(0) if this.state | is_number else states('sensor.avalon_display_unattributed_kwh') | float(0) %}
-          {{ (base + dt_h * r_unattr) | round(6) }}
+          {{ (base + dt_h * (r_unattr | float(0))) | round(6) }}
         attributes:
           last_ts: "{{ as_timestamp(trigger.now) }}"
       - name: "Avalon Display Acc Cost Cents"
@@ -414,7 +414,7 @@ template:
           {% set dt = as_timestamp(trigger.now) - (this.attributes.last_ts | default(0) | float(0)) %}
           {% set dt_h = dt / 3600 if 0 < dt <= max_gap_s else 0 %}
           {% set base = this.state | float(0) if this.state | is_number else states('sensor.avalon_display_cost_cents') | float(0) %}
-          {{ (base + dt_h * r_cost) | round(6) }}
+          {{ (base + dt_h * (r_cost | float(0))) | round(6) }}
         attributes:
           last_ts: "{{ as_timestamp(trigger.now) }}"
       - name: "Avalon Display Acc Cost Unknown kWh"
@@ -426,7 +426,7 @@ template:
           {% set dt = as_timestamp(trigger.now) - (this.attributes.last_ts | default(0) | float(0)) %}
           {% set dt_h = dt / 3600 if 0 < dt <= max_gap_s else 0 %}
           {% set base = this.state | float(0) if this.state | is_number else states('sensor.avalon_display_cost_unknown_kwh') | float(0) %}
-          {{ (base + dt_h * r_cost_unknown) | round(6) }}
+          {{ (base + dt_h * (r_cost_unknown | float(0))) | round(6) }}
         attributes:
           last_ts: "{{ as_timestamp(trigger.now) }}"
       # The 5-minute window: running sums of this window, plus the last finished window. In memory
