@@ -51,10 +51,10 @@ def coerce(t):
         return t
 
 
-def make_env(ent, this=None):
+def make_env(ent, this=None, others=None):
     env = Environment(undefined=StrictUndefined)
     env.filters.update({"is_number": num, "int": f_int, "float": f_float, "round": lambda v, p=0: round(f_float(v), p)})
-    env.globals["states"] = lambda e: ent["state"] if e == EID and ent else "unknown"
+    env.globals["states"] = lambda e: ent["state"] if e == EID and ent else (others or {}).get(e, "unknown")
     env.globals["state_attr"] = lambda e, a: ent["attrs"].get(a) if e == EID and ent else None
     if this is not None:
         env.globals["this"] = this
@@ -64,16 +64,19 @@ def make_env(ent, this=None):
 def load():
     doc = yaml.safe_load(open(PKG, encoding="utf-8"))
     blk = [b for b in doc["template"] if "pw_solar_entity" in b.get("variables", {})][0]
-    wvars = {k: v for k, v in blk["variables"].items() if k.startswith("w_")}
+    wvars = {k: v for k, v in blk["variables"].items() if k.startswith(("w_", "export_"))}
     sens = [s for s in blk["sensor"] if s["unique_id"] == "avalon_display_acc_window"][0]
     return wvars, sens
 
 
-def tick(wvars, sens, ent, ts, p_raw, price):
-    """One 10 s tick. ent = the entity as left by the previous tick, or None before it exists."""
-    ctx = {"now_ts": float(ts), "p_raw": str(p_raw), "mining": f_float(p_raw) > 100,
+def tick(wvars, sens, ent, ts, p_raw, price, export=None, site="garage"):
+    """One 10 s tick. ent = the entity as left by the previous tick, or None before it exists.
+    export = the feed-in entity's state in $/kWh (earning positive, as HA serves it), or None = unavailable.
+    The shipped export_* variables resolve it from `site`, so the bedroom has no export entity at all."""
+    ctx = {"now_ts": float(ts), "p_raw": str(p_raw), "mining": f_float(p_raw) > 100, "site": site,
            "price_ok": price is not None, "price_c": price if price is not None else 0}
-    env = make_env(ent)                      # no `this`: any read of it in the variables raises
+    others = {"sensor.amber_haberfield_feed_in_price": "unavailable" if export is None else str(export)}
+    env = make_env(ent, others=others)                      # no `this`: any read of it in the variables raises
     for k, raw in wvars.items():
         ctx[k] = coerce(env.from_string(raw).render(**ctx)) if "{{" in raw else raw
     this = type("This", (), {"state": ent["state"] if ent else "unknown", "attributes": ent["attrs"] if ent else {}})()
@@ -83,11 +86,11 @@ def tick(wvars, sens, ent, ts, p_raw, price):
     return {"state": state, "attrs": attrs}
 
 
-def run(wvars, sens, start, ticks, power, price, ent=None):
+def run(wvars, sens, start, ticks, power, price, ent=None, export=lambda i: None, site="garage"):
     log = []
     for i in range(ticks):
         ts = start + i * TICK
-        ent = tick(wvars, sens, ent, ts, power(i), price(i))
+        ent = tick(wvars, sens, ent, ts, power(i), price(i), export(i), site)
         log.append(ent)
     return ent, log
 
@@ -133,6 +136,23 @@ def main():
     ent3, log3 = run(wvars, sens, base, 31, lambda i: 1000, lambda i: 30.0 if i % 2 == 0 else None)
     c = log3[30]["attrs"]
     check("D11 price averages over priced ticks only", f_float(c["closed_price_c"]) == 30.0 and c["closed_n_price"] == "15", "%s over %s" % (c["closed_price_c"], c["closed_n_price"]))
+    # X1-X4: the export price (feed-in, c/kWh, earning positive) on the window sensor
+    ent4, log4 = run(wvars, sens, base, 31, lambda i: 1000, lambda i: 20.5, export=lambda i: 0.125)
+    x = log4[30]["attrs"]
+    check("X1 a set export price comes out exact", f_float(x.get("closed_export_c")) == 12.5 and x.get("closed_n_export") == "30",
+          "%s over %s" % (x.get("closed_export_c"), x.get("closed_n_export")))
+    ent5, log5 = run(wvars, sens, base, 31, lambda i: 1000, lambda i: 20.5, export=lambda i: 0.125, site="bedroom")
+    x = log5[30]["attrs"]
+    check("X2 bedroom has no export: empty and n_export 0, price still set",
+          x.get("closed_export_c") == "" and x.get("closed_n_export") == "0" and f_float(x["closed_price_c"]) == 20.5 and x["closed_n_price"] == "30",
+          "export %r n %s, price %s" % (x.get("closed_export_c"), x.get("closed_n_export"), x["closed_price_c"]))
+    ent6, log6 = run(wvars, sens, base, 31, lambda i: 1000, lambda i: 20.5, export=lambda i: 0.08 if i % 2 == 0 else None)
+    x = log6[30]["attrs"]
+    check("X3 export on half the ticks averages over those ticks only", f_float(x.get("closed_export_c")) == 8.0 and x.get("closed_n_export") == "15",
+          "%s over %s" % (x.get("closed_export_c"), x.get("closed_n_export")))
+    ent7, log7 = run(wvars, sens, base, 31, lambda i: 1000, lambda i: 20.5, export=lambda i: -0.035)
+    x = log7[30]["attrs"]
+    check("X4 a negative feed-in price keeps its sign", f_float(x.get("closed_export_c")) == -3.5 and x.get("closed_n_export") == "30", x.get("closed_export_c"))
     # D12: the shipped variables really never touch `this` (a read would have raised above); say so explicitly
     check("D12 no w_* variable mentions `this`", all("this" not in v for v in wvars.values()))
     # D13: the sensor is in the recorder lists nowhere

@@ -6,12 +6,16 @@ Catches a Jinja syntax error in a branch no case exercises, and prints the count
 Exit 0 = clean.
 """
 import os
+import subprocess
 import sys
 
 import yaml
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 PKG = os.path.join(REPO, "packages", "avalon_display.yaml")
+# Files frozen until the 13/12 revision (export-price row change): zero diff against the base the change was cut from.
+BASE_SHA = "6616411"
+FROZEN = ["packages/avalon_solar_mining.yaml", "packages/avalon_logging.yaml", "configuration.yaml"]
 HA_FILTERS = {"is_number", "float", "round", "as_timestamp", "abs", "max", "default", "int", "lower",
               "replace", "trim", "min", "length", "select", "map", "list", "first", "last", "string"}
 
@@ -59,7 +63,13 @@ def main():
     print("template strings compiled: %s" % ("all ok" if not bad else "FAILURES"))
     for path, err in bad:
         print("   FAIL %s: %s" % (path, err))
-    return 1 if bad else 0
+    r = subprocess.run(["git", "-C", REPO, "diff", "--name-only", BASE_SHA, "--"] + FROZEN, capture_output=True, text=True)
+    if r.returncode != 0:
+        print("frozen files: FAIL, could not diff against %s: %s" % (BASE_SHA, r.stderr.strip()))
+        return 1
+    changed = r.stdout.split()
+    print("frozen files vs %s (%s): %s" % (BASE_SHA, ", ".join(FROZEN), "zero diff" if not changed else "CHANGED " + ", ".join(changed)))
+    return 1 if (bad or changed) else 0
 
 
 if __name__ == "__main__":

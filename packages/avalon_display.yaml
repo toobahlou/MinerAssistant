@@ -193,6 +193,14 @@ template:
       price_raw: "{{ states(price_entity) if price_entity else 'unknown' }}"
       price_ok: "{{ price_raw | is_number }}"
       price_c: "{{ (price_raw | float(0)) * 100 if price_ok else 0 }}"
+      # Export (feed-in) price, garage only; the bedroom has none. HA 2026.11.3 amberelectric
+      # sensor.py:66-72 already flips the feed-in channel, so earning reads positive: x100 = c/kWh, no extra flip.
+      export_entities:
+        garage: sensor.amber_haberfield_feed_in_price
+      export_entity: "{{ export_entities.get(site, '') }}"
+      export_raw: "{{ states(export_entity) if export_entity else 'unknown' }}"
+      export_ok: "{{ export_raw | is_number }}"
+      export_c: "{{ (export_raw | float(0)) * 100 if export_ok else 0 }}"
       ren_raw: "{{ states('sensor.amber_haberfield_renewables') }}"
       ren_ok: "{{ ren_raw | is_number and 0 <= (ren_raw | float(0)) <= 100 }}"
       ren: "{{ (ren_raw | float(0)) / 100 if ren_ok else 0 }}"
@@ -282,6 +290,10 @@ template:
       w_watts: "{{ p_raw | float(0) if mining else 0 }}"
       w_price: "{{ price_c if price_ok else 0 }}"
       w_hasp: "{{ 1 if price_ok else 0 }}"
+      w_nx_old: "{{ state_attr('sensor.avalon_display_acc_window', 'n_export') | int(0) }}"
+      w_sum_x_old: "{{ state_attr('sensor.avalon_display_acc_window', 'sum_export') | float(0) }}"
+      w_export: "{{ export_c if export_ok else 0 }}"
+      w_hasx: "{{ 1 if export_ok else 0 }}"
     sensor:
       - name: "Avalon Display Acc kWh"
         unique_id: avalon_display_acc_kwh
@@ -434,6 +446,10 @@ template:
           closed_p_w: "{{ ((w_sum_w_old / w_n_old) | round(1)) if w_close else this.attributes.get('closed_p_w', '') }}"
           closed_price_c: "{{ (((w_sum_p_old / w_np_old) | round(4)) if w_np_old > 0 else '') if w_close else this.attributes.get('closed_price_c', '') }}"
           closed_n_price: "{{ w_np_old if w_close else this.attributes.get('closed_n_price', '') }}"
+          sum_export: "{{ (w_export if w_new else w_sum_x_old + w_export) | round(4) }}"
+          n_export: "{{ w_hasx if w_new else w_nx_old + w_hasx }}"
+          closed_export_c: "{{ (((w_sum_x_old / w_nx_old) | round(4)) if w_nx_old > 0 else '') if w_close else this.attributes.get('closed_export_c', '') }}"
+          closed_n_export: "{{ w_nx_old if w_close else this.attributes.get('closed_n_export', '') }}"
       # P16 (spec item 7 as amended 12:28, plus Elon 13:17 item 2): why the card says "not measured",
       # without a log dive. One recorder line (docs/avalon_display_recorder_lines.yaml).
       # Precedence: not_garage > powerwall_stale > disagree > ok. The balance is NOT a state any
@@ -575,18 +591,24 @@ template:
 # THE 5-MINUTE ROW, kept 12 months outside the recorder (Elon 08:12 29/11)
 # =============================================================================
 # Every 5 minutes at :30 (after the copy block at :05) one CSV line goes to notify.avalon_5min:
-#   ts_utc, site, n, power_w_avg, price_c_avg, n_price, then the 11 counters as RUNNING TOTALS.
+#   ts_utc, site, n, power_w_avg, price_c_avg, n_price, then the 11 counters as RUNNING TOTALS,
+#   then export_c_avg, n_export at the END (19 columns; the first 17 keep their names and order).
 # ts_utc is the END of the closed window. kWh for any span = last row minus first row, and a missed
 # row loses no energy. The averages come from the closed_* attributes of sensor.avalon_display_acc_window.
 # The command appends to /config/avalon_5min/YYYY-MM.csv (one file a month, header written once),
 # skips a line whose ts_utc equals the last line's (so a repeat or a late re-run writes nothing twice),
 # and deletes month files untouched for more than 366 days (`find -mtime +366`). The recorder and its purge are not involved.
+# Header heal: the header is held in H. A non-empty month file whose line 1 differs from H is rewritten once
+# (line 1 = H, every shorter data line padded with trailing commas to 19 fields, so old rows read "export not
+# logged" = empty, never 0; tmp file then mv). Once line 1 == H it never runs again. Readers use column NAMES.
 command_line:
   - notify:
       name: avalon_5min
       command: >-
         f=/config/avalon_5min/$(date -u +%Y-%m).csv; mkdir -p /config/avalon_5min;
-        IFS= read -r line; [ -s "$f" ] || echo "ts_utc,site,n,power_w_avg,price_c_avg,n_price,kwh,hours,heat_kwh,solar_kwh,battery_kwh,grid_ren_kwh,grid_other_kwh,grid_unsplit_kwh,unattributed_kwh,cost_cents,cost_unknown_kwh" > "$f";
+        H="ts_utc,site,n,power_w_avg,price_c_avg,n_price,kwh,hours,heat_kwh,solar_kwh,battery_kwh,grid_ren_kwh,grid_other_kwh,grid_unsplit_kwh,unattributed_kwh,cost_cents,cost_unknown_kwh,export_c_avg,n_export";
+        IFS= read -r line; [ -s "$f" ] || echo "$H" > "$f";
+        [ "$(head -n 1 "$f")" = "$H" ] || { awk -v H="$H" 'BEGIN{FS=OFS=","; n=split(H,a,",")} NR==1{print H; next} {for(i=NF+1;i<=n;i++)$i=""; print}' "$f" > "$f.tmp" && mv "$f.tmp" "$f"; };
         [ "$(tail -n 1 "$f" | cut -d, -f1)" = "${line%%,*}" ] || echo "$line" >> "$f";
         find /config/avalon_5min -name '20*.csv' -mtime +366 -delete
       command_timeout: 10
@@ -614,4 +636,6 @@ automation:
             {{- state_attr(w, 'closed_p_w') }},
             {{- state_attr(w, 'closed_price_c') }},
             {{- state_attr(w, 'closed_n_price') }}
-            {%- for k in ks %},{{ states('sensor.avalon_display_' ~ k) if states('sensor.avalon_display_' ~ k) | is_number else '' }}{% endfor %}
+            {%- for k in ks %},{{ states('sensor.avalon_display_' ~ k) if states('sensor.avalon_display_' ~ k) | is_number else '' }}{% endfor %},
+            {{- state_attr(w, 'closed_export_c') }},
+            {{- state_attr(w, 'closed_n_export') }}
