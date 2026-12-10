@@ -210,14 +210,14 @@ def main():
         recs = list(csv.DictReader(lines))
         by_ts = {r["ts_utc"]: r for r in recs}
         bed = [by_ts.get(t) for t in want_ts]
-        r7a = all(r is not None and r["export_c_avg"] == "" and r["n_export"] == "0" and r["site"] == "bedroom"
+        r7a = all(r is not None and r.get("export_c_avg") == "" and r.get("n_export") == "0" and r["site"] == "bedroom"
                   and float(r["price_c_avg"]) == PRICE_C for r in bed) and list(recs[0].keys()) == H19.split(",")
         record("R7a by header name: bedroom rows have export_c_avg empty, n_export 0, price still set; keys == the 19 names", r7a,
-               "(%s)" % [(r and r["export_c_avg"], r and r["n_export"]) for r in bed])
+               "(%s)" % [(r and r.get("export_c_avg"), r and r.get("n_export")) for r in bed])
         g = by_ts.get(time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(end7)))
         record("R7b by header name: the garage window carries the set feed-in price exactly (12.5 c), n_export > 0",
-               g is not None and g["site"] == "garage" and g["export_c_avg"] != "" and float(g["export_c_avg"]) == EXPORT_C and 0 < int(g["n_export"]) <= 30,
-               "(%s)" % repr(g and (g["site"], g["export_c_avg"], g["n_export"])))
+               g is not None and g["site"] == "garage" and g.get("export_c_avg") not in (None, "") and float(g["export_c_avg"]) == EXPORT_C and 0 < int(g.get("n_export") or 0) <= 30,
+               "(%s)" % repr(g and (g["site"], g.get("export_c_avg"), g.get("n_export"))))
         # ---- R6 dedup and R4 retention (the second send is the append that triggers the clean-up)
         dx("python3", "-c", "import os,time\nos.makedirs('/config/avalon_5min',exist_ok=True)\n"
            "for n,d in (('2025-01.csv',400),('2025-04.csv',300)):\n p='/config/avalon_5min/'+n; open(p,'w').write('x\\n'); t=time.time()-d*86400; os.utime(p,(t,t))")
