@@ -5,7 +5,7 @@
 A number below 1e-4 renders as 9.8e-05, which HA keeps as TEXT. On 06/12 (84 errors) the miner was idle, so
 0 * "<share>" gave "" and the acc_solar_kwh state template raised. Mining, the same share breaks the
 variables block instead and all eleven counters stop.
-Not run by run_tests.py. Uses source_door.py's stand-ins and container (avalon-p16-src), so never beside it.
+Also run by `run_tests.py tests` (ONLY=float picks it alone). Uses source_door.py's stand-ins and container (avalon-p16-src), so never beside it.
 The counter is rounded to 6 dp and one tick of such a share adds under 5e-7 kWh, so it cannot visibly move
 DURING the trickle: there the proof is no render error and last_ts still advancing; it must move up after.
 """

@@ -1,7 +1,7 @@
 """Known-answer tests for packages/avalon_display.yaml on a throwaway Home Assistant (Docker, pinned 2026.11.3).
 
     python -I tests/avalon-counters/run_tests.py up        build config, start container, onboard, set base inputs
-    python -I tests/avalon-counters/run_tests.py tests     run the eight tests (+ card-id check), print expected vs actual
+    python -I tests/avalon-counters/run_tests.py tests     run the eight tests (+ card-id check and float_door.py), print expected vs actual
     python -I tests/avalon-counters/run_tests.py stats     hourly statistics rows through the card's websocket call
     python -I tests/avalon-counters/run_tests.py down      docker rm the container and its volume
 
@@ -385,6 +385,14 @@ def card_ids(results):
     results.append(("card ids", ok and same))
 
 
+def float_door(results):
+    """float_door.py runs as its own process: importing source_door repoints this module's container, port and
+    token file, which would strand the container the window tests (and `stats`) are using."""
+    print("\nFLOAT DOOR (float_door.py, its own container, about 4 minutes)", flush=True)
+    rc = subprocess.run([sys.executable, "-I", os.path.join(HERE, "float_door.py")]).returncode
+    results.append(("float door", rc == 0))
+
+
 def tests():
     results = []
     card_ids(results)
@@ -399,6 +407,8 @@ def tests():
             before, after, exp = run_window_test(t, results)
             compare(before, after, exp, "%d" % t["id"], results)
             check_after_restart(t, results)
+    if not only or "float" in only.split(","):
+        float_door(results)
     print("\nSUMMARY")
     for label, ok in results:
         print("  %-22s %s" % (label, "PASS" if ok else "FAIL"))
