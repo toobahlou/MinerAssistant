@@ -93,6 +93,17 @@ door('S5 picture is 1200 x 675 pure SVG', () => {
     assert.ok(/<style>text\{font-family:[^}]+\}<\/style>/.test(svg), n + ' has no font style');
   });
 });
+door('S5 every key label clears its figure at 0.6 em a letter, the widest of the mono fonts', () => {
+  cases().forEach(([n, m, p]) => {
+    const svg = renderSharePicture(m, p, LABEL[p]);
+    const texts = [...svg.matchAll(/<text x="([\d.]+)" y="([\d.]+)" font-size="([\d.]+)"[^>]*?>([^<]*)<\/text>/g)]
+      .map((x) => ({ x: +x[1], y: +x[2], size: +x[3], end: /text-anchor="end"/.test(x[0]), text: x[4] }));
+    texts.filter((v) => v.end && v.x > 1000 && v.y > 100).forEach((v) => {
+      const label = texts.find((l) => l !== v && l.y === v.y && !l.end);
+      assert.ok(label.x + label.text.length * label.size * 0.6 + 8 <= v.x - v.text.length * v.size * 0.6, n + ': ' + label.text + ' / ' + v.text);
+    });
+  });
+});
 door('S6 week sum: hand-summed rows over Monday to today', () => {
   const sum = weekInput(F.cloudy.input);
   assert.ok(Math.abs(sum.kwh - 9.3) < 1e-9 && Math.abs(sum.hours - 20.26) < 1e-9 && Math.abs(sum.solar_kwh - 6.758) < 1e-9);

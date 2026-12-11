@@ -709,14 +709,16 @@
   }
 
   function pictureKey(model, rows, y, pitch, size) {
-    var o = [], x0 = 590, x1 = 1100;
+    // "not measured" is long: the key widens so it clears the longest label in the widest font (0.6 em a letter)
+    var wide = rows.some(function (r) { return r.kind === 'nm'; });
+    var o = [], x0 = wide ? 570 : 590, x1 = wide ? 1130 : 1100;
     var hasHeat = rows.some(function (r) { return r.id === 'heat'; });
     rows.forEach(function (r) {
       if (r.id === (hasHeat ? 'heat' : 'hours')) y += 16;      // the gap under the four sources
       var nm = r.kind === 'nm' || r.kind === 'dash';
       o.push('<rect x="' + x0 + '" y="' + f1(y - size * 0.62) + '" width="16" height="16" rx="3" fill="' + KEY_COLOUR[r.id] + '"/>');
       o.push(svgText(x0 + 30, y, size, C.DIMC, r.label));
-      o.push(svgText(x1, y, nm ? size - 4 : size, nm ? C.DIMC : C.HEAD, r.text, ' text-anchor="end" font-weight="' + (nm ? 400 : 600) + '"'));
+      o.push(svgText(x1, y, nm ? size - 6 : size, nm ? C.DIMC : C.HEAD, r.text, ' text-anchor="end" font-weight="' + (nm ? 400 : 600) + '"'));
       y += pitch;
     });
     o.push(svgText(x0, y + 8, size - 6, C.DIMC, model.kwhText));

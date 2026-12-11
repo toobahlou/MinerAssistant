@@ -1,0 +1,115 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Avalon share harness</title>
+<!--
+  Test page. Not served by HA. Mounts the real <avalon-card> against a fake hass fed from fixtures.js.
+  ?m=door             clicks through the share view and writes its findings as JSON into a pre element  (S7, S8, S10, S11)
+  ?m=shot&v=today|week|card|pic|picweek &f=fixture   leaves one state on screen for share_shots.py        (S9)
+-->
+<style>body{margin:0;padding:20px;background:#0a1224;color:#e8eef8}body.pic{padding:0}#root{width:600px}</style>
+<div id="root"></div>
+<script src="fixtures.js"></script>
+<script src="../../www/avalon-card/avalon-card.js"></script>
+<script>
+(function () {
+  var A = window.AvalonCard;
+  var q = new URLSearchParams(location.search);
+  var mode = q.get('m') || 'door', view = q.get('v') || 'today';
+  var fx = JSON.parse(JSON.stringify(window.AVALON_FIXTURES.fixtures[q.get('f') || 'cloudy'].input));
+  var wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
+
+  var el = document.createElement('avalon-card');
+  el.setConfig({});
+  document.getElementById('root').appendChild(el);
+  var $ = function (s) { return el.shadowRoot.querySelector(s); };
+  var click = function (act) { $('[data-act="' + act + '"]').click(); };
+  // the fixture drawn straight through the element's own _draw, on a fixed Friday-style clock
+  el._last = new Date(2026, 11, 11, 16, 0).getTime();
+  el._draw(A.buildModel(fx), fx);
+
+  function box(n) { var r = n.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, h: r.height }; }
+  function picSize(src) {
+    return new Promise(function (ok) { var i = new Image(); i.onload = function () { ok({ w: i.naturalWidth, h: i.naturalHeight }); }; i.onerror = function () { ok(null); }; i.src = src; });
+  }
+  async function untilPng() {
+    for (var i = 0; i < 80 && !/^data:image\/png/.test($('.pic').src); i++) await wait(50);
+    return $('.pic').src;
+  }
+  // width of the ink of "avg c/kWh", drawn as the picture draws it, as the sans-less fallback, and in the stacks themselves
+  function inkWidth(css) {
+    var svg = '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="80"><style>' + css + '</style><text x="10" y="60" font-size="48" fill="#000">avg c/kWh</text></svg>';
+    return new Promise(function (ok) {
+      var i = new Image();
+      i.onload = function () {
+        var cv = document.createElement('canvas'); cv.width = 600; cv.height = 80;
+        var g = cv.getContext('2d'); g.drawImage(i, 0, 0);
+        var d = g.getImageData(0, 0, 600, 80).data, lo = 600, hi = 0;
+        for (var p = 3; p < d.length; p += 4) if (d[p] > 40) { var x = ((p - 3) / 4) % 600; if (x < lo) lo = x; if (x > hi) hi = x; }
+        ok(hi - lo);
+      };
+      i.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    });
+  }
+
+  async function door() {
+    var out = {};
+    // S11: the card face, with and without the button
+    var hd = $('.hd'), btn = $('.sbtn'), top = $('.top');
+    var withBtn = { hd: box(hd), top: box(top), btn: box(btn), card: box($('.card')) };
+    btn.style.display = 'none';
+    out.face = { withBtn: withBtn, without: { hd: box(hd), top: box(top), card: box($('.card')) } };
+    btn.style.display = '';
+    // S8: the PNG
+    click('share');
+    var src = await untilPng();
+    out.png = { isPng: /^data:image\/png/.test(src), size: await picSize(src), shown: box($('.pic')) };
+    out.view = { text: $('.txt').value, href: $('.primary').getAttribute('href') };
+    // S10: font
+    var style = /<style>([^<]*)<\/style>/.exec(A.renderSharePicture(A.buildModel(fx), 'today', 'x'))[1];
+    out.font = { picture: await inkWidth(style), serif: await inkWidth('text{font-family:serif}'), mono: await inkWidth("text{font-family:'IBM Plex Mono',Consolas,monospace}") };
+    // S7: a refresh while the view is open changes nothing; Back shows the new figures
+    var before = el.shadowRoot.innerHTML;
+    var changed = JSON.parse(JSON.stringify(window.AVALON_FIXTURES.fixtures.winter.input));
+    el._draw(A.buildModel(changed), changed);
+    out.frozen = { same: el.shadowRoot.innerHTML === before };
+    click('week');
+    out.frozen.weekText = $('.txt').value;
+    out.frozen.weekPng = { isPng: /^data:image\/png/.test(await untilPng()), size: await picSize($('.pic').src) };
+    click('today');
+    out.frozen.todayText = $('.txt').value;
+    // copy, as on the box: plain http is not a secure context. execCommand is stubbed so the system clipboard is left alone.
+    Object.defineProperty(window, 'isSecureContext', { value: false, configurable: true });
+    var answer = true, selected = null;
+    document.execCommand = function (c) {
+      var box = $('.txt');
+      selected = c === 'copy' ? box.value.slice(box.selectionStart, box.selectionEnd) : null;
+      return answer;
+    };
+    click('copy');
+    out.copy = { selected: selected, button: $('[data-act="copy"]').textContent, readonly: $('.txt').readOnly };
+    answer = false;
+    click('copy');
+    out.copy.msg = $('.msg').textContent;
+    click('back');
+    out.frozen.afterBack = $('.one').textContent;
+    var pre = document.createElement('pre'); pre.id = 'out'; pre.textContent = JSON.stringify(out); document.body.appendChild(pre);
+  }
+
+  async function shot() {
+    if (view === 'card') return;
+    if (view === 'pic' || view === 'picweek') {
+      var week = view === 'picweek';
+      var m = week ? A.weekModel(fx) : A.buildModel(fx);
+      var svg = A.renderSharePicture(m, week ? 'week' : 'today', A.shareLabel(week ? 'week' : 'today', new Date(2026, 11, 11)));
+      document.body.className = 'pic';
+      document.getElementById('root').innerHTML = '<img style="display:block" width="1200" height="675" src="data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg) + '">';
+      return;
+    }
+    click('share');
+    if (view === 'week') click('week');
+    await untilPng();
+  }
+
+  if (mode === 'door') door(); else shot();
+})();
+</script>
