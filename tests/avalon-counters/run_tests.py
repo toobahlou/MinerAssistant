@@ -1,10 +1,11 @@
 """Known-answer tests for packages/avalon_display.yaml on a throwaway Home Assistant (Docker, pinned 2026.11.3).
 
     python -I tests/avalon-counters/run_tests.py up        build config, start container, onboard, set base inputs
-    python -I tests/avalon-counters/run_tests.py tests     run the eight tests (+ card-id check and float_door.py), print expected vs actual
+    python -I tests/avalon-counters/run_tests.py tests     run the ten tests (+ card-id check and float_door.py), print expected vs actual
     python -I tests/avalon-counters/run_tests.py stats     hourly statistics rows through the card's websocket call
     python -I tests/avalon-counters/run_tests.py down      docker rm the container and its volume
 
+Do not run `tests` beside source_door.py: float_door.py uses and removes the same container (avalon-p16-src).
 Standard library only. Expected values live in expected.json, written before the first run.
 The test token is minted by HA's own onboarding call, kept in memory and in a file under %TEMP%, never in the repo.
 Time: counters tick every 10 s on the wall clock. Inputs are changed 3 s after a tick so a 60 s window is exactly six ticks.
