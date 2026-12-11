@@ -12,3 +12,12 @@
 - **Not covered by:** `1c4f6cc`, which floats the 11 rates and 3 source shares but not the readings.
   `tests/avalon-counters/float_door.py` does not exercise this case.
 - **If it shows up:** cast the readings with `| float(0)` before they are compared, and add the case to `float_door.py`.
+
+## A garbage rate or share now under-counts without any log line
+
+- **Where:** the `| float(0)` casts added in `05dd234` and `1c4f6cc` (11 `dt_h * r_*` rates, 3 `p_kw * sh_*` shares).
+- **Effect:** a value that is not a number now counts as 0. Before the casts it raised a template error. The casts are
+  right for the `9.8e-05` text fault, but a later bug that feeds a counter other text will under-count quietly and leave
+  nothing in the log.
+- **Seen:** not seen. This comes from the code review of `874b550..1c4f6cc`; no test produces it.
+- **If a counter reads low:** check the rates and shares for non-numeric values first. The log will not point there.
