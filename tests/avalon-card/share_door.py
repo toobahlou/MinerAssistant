@@ -34,7 +34,7 @@ def main():
         ("S7 Back draws the new figures", "over 6 hours" in frozen["afterBack"]),
         ("copy on plain http: the whole text is selected, the button says Copied, the box is read-only again",
          m["copy"]["selected"] == m["view"]["text"] and m["copy"]["button"] == "Copied" and m["copy"]["readonly"]),
-        ("copy refused: the view says how to copy by hand", m["copy"]["msg"] == "Press and hold the text to copy it."),
+        ("copy refused: the view says how to copy by hand", m["copy"]["msg"] == "Select the text and press Ctrl+C."),
         ("Post to X carries the text", m["view"]["href"].startswith("https://x.com/intent/post?text=Today%20my")),
     ]
     for label, ok in checks:

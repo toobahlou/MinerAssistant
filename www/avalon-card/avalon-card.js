@@ -1027,7 +1027,7 @@
           try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
           box.setAttribute('readonly', '');
           if (ok) done();
-          else msg.textContent = 'Press and hold the text to copy it.';
+          else msg.textContent = 'Select the text and press Ctrl+C.';
         }
         if (window.isSecureContext && navigator.clipboard) navigator.clipboard.writeText(text).then(done, old);
         else old();
