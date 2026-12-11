@@ -600,7 +600,10 @@
   // The card's figures as a 1200 x 675 picture and a text for X. Today is the card's own model. This week is the
   // card's own week (Monday to today), its counters summed and run through the same analyse().
 
-  // The week's counters. A day with no figures is skipped. A counter not read on a day that mined stays not read.
+  // The week's counters. A day with no figures is skipped. A counter not read on a day that mined stays not read,
+  // except the three a single day reads as 0 (readDay): there the other days' figures must not be lost.
+  var UNREAD_IS_ZERO = ['grid_unsplit_kwh', 'unattributed_kwh', 'cost_unknown_kwh'];
+
   function weekInput(input) {
     input = input || {};
     var todayIndex = typeof input.todayIndex === 'number' ? input.todayIndex : 0;
@@ -614,7 +617,7 @@
       COUNTERS.forEach(function (n) {
         if (sum[n] === null) return;
         if (num(d[n]) !== null) sum[n] += d[n];
-        else if (!idle) sum[n] = null;
+        else if (!idle && UNREAD_IS_ZERO.indexOf(n) < 0) sum[n] = null;
       });
     }
     return any ? sum : null;

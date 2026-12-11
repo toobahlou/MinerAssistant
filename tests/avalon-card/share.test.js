@@ -127,6 +127,27 @@ door('S6 a day with no figures is skipped and changes nothing else; days after t
   off.week[0] = Object.assign({}, off.week[0], { kwh: 0, hours: 0, solar_kwh: null });
   assert.notStrictEqual(weekInput(off).solar_kwh, null, 'an idle day with an unread counter');
 });
+// grid_unsplit, unattributed and cost_unknown read as 0 on a single day (readDay), so today unread must not drop Monday's.
+function mondayThenUnread(counter, monday) {
+  const today = day(10, 0.5, 0, 0.5, 0);
+  today[counter] = null;
+  return weekModel({ todayIndex: 1, today, week: [monday] });
+}
+door('S6 unattributed not read today keeps Monday\'s: the week is not measured', () => {
+  const m = mondayThenUnread('unattributed_kwh', day(10, 0.4, 0, 0.3, 0, { unattributed_kwh: 3 }));
+  assert.strictEqual(m.ring.kind, 'nm');
+  assert.strictEqual(shareText(m, 'week'), 'This week my home bitcoin miner ran 16 hours on 20 kWh.');
+});
+door('S6 cost_unknown not read today keeps Monday\'s: the week has no price', () => {
+  const m = mondayThenUnread('cost_unknown_kwh', day(10, 0.5, 0, 0.5, 0, { cost_unknown_kwh: 8 }));
+  assert.strictEqual(m.centre.dim, true);
+  assert.ok(!shareText(m, 'week').includes('Average cost'));
+});
+door('S6 grid_unsplit not read today keeps Monday\'s: the week split is not known', () => {
+  const m = mondayThenUnread('grid_unsplit_kwh', day(10, 0.4, 0, 0, 0, { grid_unsplit_kwh: 6 }));
+  assert.strictEqual(m.ring.kind, 'ren_missing');
+  assert.ok(!shareText(m, 'week').includes('renewable'));
+});
 door('S12 the text never says 100% or 0% unless it is exact', () => {
   const t = (d) => shareText(dayModel(d), 'today');
   assert.ok(t(day(46.2, 0.92, 0.07, 0.002, 0.008)).includes('99% of that power was renewable: 92% solar, 7% battery, 1% renewable grid.'));
