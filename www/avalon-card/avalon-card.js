@@ -1,6 +1,8 @@
 /* Avalon display card for Home Assistant. Plain JavaScript, no framework, no build step.
  *
  * Read-only: it draws figures, it sends nothing anywhere. No token, no login code, no request outside HA.
+ * The share view builds a picture and a text in the browser. "Post to X" is a link the user clicks; the card itself
+ * makes no request.
  *
  * Three separable parts in this one file:
  *   buildModel(input, config)  pure. Counter figures in, everything the card shows out. No DOM, no HA.
@@ -15,7 +17,8 @@
   'use strict';
 
   var DEFAULTS = {
-    nm_threshold: 0.05   // more than this share of a day's kWh unattributed (or price unknown) reads "not measured"
+    nm_threshold: 0.05,  // more than this share of a day's kWh unattributed (or price unknown) reads "not measured"
+    share_heat: true     // false keeps heating off the share picture and its text
   };
 
   var DASH = '–';
@@ -98,13 +101,14 @@
   }
 
   // Everything one day shows. Used for today and for each cell of the week strip.
-  function analyse(d, cfg) {
+  function analyse(d, cfg, spanHours) {
     var f = readDay(d);
     if (!f) return { state: 'unavailable', ring: emptyRing('unavailable') };
 
     var thr = cfg.nm_threshold + EPS;
     var out = { state: 'ok', f: f };
-    var hoursShare = clamp01(f.hours / 24);
+    out.span = spanHours || 24;
+    var hoursShare = clamp01(f.hours / out.span);
 
     // ---- off day: nothing to take a share of
     if (f.kwh <= 0) {
@@ -206,7 +210,7 @@
     else if (an.heatShare === null) { heat.text = NM; heat.kind = 'nm'; }
     else { heat.text = pctText(round(an.heatShare * 100)); heat.kind = 'pct'; }
     rows.push(heat);
-    rows.push({ id: 'hours', label: 'Hours mined', text: trim1(f.hours) + ' of 24', kind: 'value' });
+    rows.push({ id: 'hours', label: 'Hours mined', text: trim1(f.hours) + ' of ' + an.span, kind: 'value' });
     return rows;
   }
 
@@ -374,7 +378,22 @@
     ".strip span{display:block;font-family:'IBM Plex Mono',Consolas,monospace;font-size:11px;color:#8a9bb4;margin:0 auto 5px;width:20px;height:20px;line-height:20px;border-radius:5px}",
     '.strip span.on{background:rgba(93,208,232,0.14);color:#5dd0e8;font-weight:600}',
     '.strip em{display:block;height:40px;line-height:40px;font-style:normal;color:#7a8699}',
-    '.one{font-size:15px;color:#e8eef8;line-height:1.4;margin-top:0}'
+    '.one{font-size:15px;color:#e8eef8;line-height:1.4;margin-top:0}',
+    // share: the header button takes no extra height; the rest is the share view
+    ".sbtn{font-family:'IBM Plex Mono',Consolas,monospace;font-size:12px;color:#5dd0e8;background:transparent;border:1px solid rgba(93,208,232,0.35);border-radius:6px;padding:0 9px;line-height:18px;margin:-3px 0;cursor:pointer}",
+    '.sbtn:disabled,.second:disabled,.primary.off{opacity:.4;cursor:default}',
+    '.seg{display:inline-flex;border:1px solid rgba(255,255,255,0.12);border-radius:8px;overflow:hidden;margin:2px 0 12px}',
+    ".seg button{font-family:'IBM Plex Mono',Consolas,monospace;font-size:12px;color:#8a9bb4;background:transparent;border:0;padding:6px 14px;cursor:pointer}",
+    '.seg button.on{background:rgba(93,208,232,0.14);color:#5dd0e8;font-weight:600}',
+    '.pic{display:block;width:558px;height:314px;border-radius:8px;border:1px solid rgba(255,255,255,0.075)}',
+    ".hint{font-family:'IBM Plex Mono',Consolas,monospace;font-size:11px;color:#8a9bb4;line-height:1.45;margin-top:8px}",
+    '.txt{display:block;width:558px;margin-top:14px;background:rgba(255,255,255,0.04);border:1px solid rgba(255,255,255,0.10);border-radius:8px;padding:10px 12px;',
+    "font-family:'IBM Plex Sans','Segoe UI',sans-serif;font-size:14px;line-height:1.45;color:#e8eef8;resize:none}",
+    ".cnt{font-family:'IBM Plex Mono',Consolas,monospace;font-size:11px;color:#8a9bb4;text-align:right;margin-top:5px}",
+    '.acts{display:flex;gap:10px;margin-top:10px}',
+    ".primary,.second{font-family:'IBM Plex Sans','Segoe UI',sans-serif;font-size:14px;border-radius:8px;height:34px;padding:0 16px;cursor:pointer}",
+    '.primary{font-weight:600;background:#5dd0e8;color:#0a1224;text-decoration:none;display:inline-flex;align-items:center}',
+    '.second{background:transparent;color:#e8eef8;border:1px solid rgba(255,255,255,0.18)}'
   ].join('\n');
 
   function esc(t) {
@@ -568,12 +587,207 @@
   function render(model) {
     var chart = model.chart.kind === 'bars' ? barsChart(model.chart) : stripChart(model.chart);
     return '<div class="card">' +
-      '<div class="hd"><div class="lbl">Mining today</div></div>' +
+      '<div class="hd"><div class="lbl">Mining today</div><button type="button" class="sbtn" data-act="share"' +
+      (model.state === 'unavailable' ? ' disabled' : '') + '>Share</button></div>' +
       '<div class="top"><div class="left">' + keyHtml(model) + '</div>' + donut(200, model.ring, model.centre) + '</div>' +
       sec('Power today', '', chart) +
       sec('This week', '', weekHtml(model)) +
       sec('Today', '', '<p class="one">' + esc(model.sentence) + '</p>') +
       '</div>';
+  }
+
+  // ================================================================ share (SHARE-1)
+  // The card's figures as a 1200 x 675 picture and a text for X. Today is the card's own model. This week is the
+  // card's own week (Monday to today), its counters summed and run through the same analyse().
+
+  // The week's counters. A day with no figures is skipped. A counter not read on a day that mined stays not read.
+  function weekInput(input) {
+    input = input || {};
+    var todayIndex = typeof input.todayIndex === 'number' ? input.todayIndex : 0;
+    var sum = {}, any = false;
+    COUNTERS.forEach(function (n) { sum[n] = 0; });
+    for (var i = 0; i <= todayIndex; i++) {
+      var d = (i === todayIndex && input.today) || (input.week || [])[i];
+      if (!d) continue;
+      any = true;
+      var idle = num(d.kwh) !== null && d.kwh <= 0;
+      COUNTERS.forEach(function (n) {
+        if (sum[n] === null) return;
+        if (num(d[n]) !== null) sum[n] += d[n];
+        else if (!idle) sum[n] = null;
+      });
+    }
+    return any ? sum : null;
+  }
+
+  // buildModel's shape for the week. No hourly chart and no live figures; the day strip is the card's own.
+  function weekModel(input, config) {
+    var cfg = cfgOf(config);
+    var day = buildModel(input, config);
+    var todayIndex = input && typeof input.todayIndex === 'number' ? input.todayIndex : 0;
+    var an = analyse(weekInput(input), cfg, 24 * (todayIndex + 1));
+    if (an.state === 'unavailable') return { state: 'unavailable', rows: [], kwhText: NM, ring: an.ring, centre: { text: DASH, sub: 'avg c/kWh', dim: true }, week: day.week };
+    return {
+      state: an.state,
+      rows: keyRows(an),
+      kwhText: trim1(an.f.kwh) + ' kWh used',
+      ring: an.ring,
+      centre: an.priceOk ? { text: fmtCents(an.paid), sub: 'avg c/kWh', dim: false } : { text: DASH, sub: 'avg c/kWh', dim: true },
+      week: day.week
+    };
+  }
+
+  var MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  var WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+  // "Friday 11 December 2026", or the week "7 to 11 December 2026". Dates only, no clock times.
+  function shareLabel(period, now) {
+    var full = function (d) { return d.getDate() + ' ' + MONTHS[d.getMonth()] + ' ' + d.getFullYear(); };
+    if (period !== 'week') return WEEKDAYS[now.getDay()] + ' ' + full(now);
+    var mon = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (now.getDay() + 6) % 7);
+    if (mon.getDate() === now.getDate() && mon.getMonth() === now.getMonth()) return full(now);
+    if (mon.getFullYear() !== now.getFullYear()) return full(mon) + ' to ' + full(now);
+    if (mon.getMonth() !== now.getMonth()) return mon.getDate() + ' ' + MONTHS[mon.getMonth()] + ' to ' + full(now);
+    return mon.getDate() + ' to ' + full(now);
+  }
+
+  // A share for the text: the card's rounding, except that it never says 0% or 100% unless that is exact.
+  function textPct(share, rounded) {
+    var n = rounded === undefined ? round(share * 100) : rounded;
+    if (share > 1e-6 && n < 1) n = 1;
+    if (share < 1 - 1e-6 && n > 99) n = 99;
+    if (share >= 1 - 1e-6) n = 100;
+    return n;
+  }
+
+  // Plain ASCII sentences from the model's own figures. A figure that is missing drops its sentence.
+  function shareText(model, period, config) {
+    var cfg = cfgOf(config);
+    var week = period === 'week';
+    if (!model || model.state === 'unavailable') return '';
+    if (model.state === 'off') return 'My home bitcoin miner did not run ' + (week ? 'this week.' : 'today.');
+    var rows = {};
+    model.rows.forEach(function (r) { rows[r.id] = r; });
+    var hours = rows.hours.text.split(' of ')[0];
+    var out = [(week ? 'This week' : 'Today') + ' my home bitcoin miner ran ' + hours + (hours === '1' ? ' hour' : ' hours') +
+      ' on ' + model.kwhText.replace(' used', '') + '.'];
+
+    var share = {};
+    model.ring.slices.forEach(function (s) { share[s.id] = s.to - s.from; });
+    var pct = function (id) { return textPct(share[id], parseInt(rows[id].text, 10)); };
+
+    if (model.ring.kind === 'ok') {
+      var parts = [], rounded = 0, total = 0;
+      [['solar', 'solar'], ['battery', 'battery'], ['grid_renewable', 'renewable grid']].forEach(function (p) {
+        rounded += parseInt(rows[p[0]].text, 10);
+        if (share[p[0]] > 1e-6) { total += share[p[0]]; parts.push(pct(p[0]) + '% ' + p[1]); }
+      });
+      out.push(textPct(total, rounded) + '% of that power was renewable' + (parts.length ? ': ' + parts.join(', ') : '') + '.');
+    } else if (model.ring.kind === 'ren_missing') {
+      var some = ['solar', 'battery'].filter(function (id) { return share[id] > 1e-6; });
+      if (some.length) {
+        out.push(pct(some[0]) + '% of that power was ' + some[0] + (some[1] ? ' and ' + pct(some[1]) + '% ' + some[1] : '') + '.');
+      }
+    }
+    if (!model.centre.dim) {
+      out.push('Average cost ' + model.centre.text + ' a kWh' + (model.centre.text.charAt(0) === '-' ? ': it was paid to use power.' : '.'));
+    }
+    if (cfg.share_heat !== false && model.ring.heat > 1e-6) out.push(textPct(model.ring.heat) + '% of it also heated a room.');
+    return out.join(' ');
+  }
+
+  // ---- the picture: pure SVG, the card's own rings. No foreignObject and nothing fetched, so a canvas can read it.
+
+  var MONO = "font-family:'IBM Plex Mono',Consolas,monospace";
+
+  function placed(svg, x, y, size) {   // a donut() svg (it has a viewBox) at x, y, scaled to size
+    return svg.replace(/^<svg width="\d+" height="\d+"/, '<svg x="' + f1(x) + '" y="' + f1(y) + '" width="' + size + '" height="' + size + '"');
+  }
+
+  function svgText(x, y, size, fill, text, extra) {
+    return '<text x="' + f1(x) + '" y="' + f1(y) + '" font-size="' + size + '" fill="' + fill + '"' + (extra || '') + '>' + esc(text) + '</text>';
+  }
+
+  function pictureKey(model, rows, y, pitch, size) {
+    var o = [], x0 = 590, x1 = 1100;
+    var hasHeat = rows.some(function (r) { return r.id === 'heat'; });
+    rows.forEach(function (r) {
+      if (r.id === (hasHeat ? 'heat' : 'hours')) y += 16;      // the gap under the four sources
+      var nm = r.kind === 'nm' || r.kind === 'dash';
+      o.push('<rect x="' + x0 + '" y="' + f1(y - size * 0.62) + '" width="16" height="16" rx="3" fill="' + KEY_COLOUR[r.id] + '"/>');
+      o.push(svgText(x0 + 30, y, size, C.DIMC, r.label));
+      o.push(svgText(x1, y, nm ? size - 4 : size, nm ? C.DIMC : C.HEAD, r.text, ' text-anchor="end" font-weight="' + (nm ? 400 : 600) + '"'));
+      y += pitch;
+    });
+    o.push(svgText(x0, y + 8, size - 6, C.DIMC, model.kwhText));
+    return o.join('');
+  }
+
+  // One line where it fits, else two, broken after a sentence or the word nearest the middle.
+  function pictureSentence(text) {
+    var style = ' style="' + SANS + '"';
+    if (text.length <= 64) return svgText(64, 608, 32, C.TEXT, text, style);
+    var cut = text.indexOf('. ') + 1;
+    if (cut <= 0 || cut > 64 || text.length - cut > 65) cut = text.lastIndexOf(' ', Math.ceil(text.length / 2) + 6);
+    return svgText(64, 592, 30, C.TEXT, text.slice(0, cut), style) + svgText(64, 636, 30, C.TEXT, text.slice(cut + 1), style);
+  }
+
+  function pictureWeek(model, noHeat) {
+    var o = [], w = 1072 / 7;
+    model.week.forEach(function (d, i) {
+      var cx = 64 + w * i + w / 2;
+      if (d.today) o.push('<rect x="' + f1(cx - 18) + '" y="497" width="36" height="32" rx="7" fill="rgba(93,208,232,0.14)"/>');
+      o.push(svgText(cx, 520, 20, d.today ? '#5dd0e8' : C.DIMC, d.label, ' text-anchor="middle" font-weight="' + (d.today ? 600 : 400) + '"'));
+      if (d.ring === null) o.push(svgText(cx, 600, 30, '#7a8699', '·', ' text-anchor="middle"'));
+      else o.push(placed(donut(40, noHeat(d.ring), null), cx - 46, 542, 92));
+    });
+    return o.join('');
+  }
+
+  function renderSharePicture(model, period, label, config) {
+    var cfg = cfgOf(config);
+    var week = period === 'week';
+    var heatOn = cfg.share_heat !== false;
+    var noHeat = function (ring) {
+      if (heatOn) return ring;
+      var r = {};
+      for (var k in ring) r[k] = ring[k];
+      r.heat = 0;
+      return r;
+    };
+    var rows = model.rows.filter(function (r) { return heatOn || r.id !== 'heat'; });
+    var o = ['<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="675" viewBox="0 0 1200 675">',
+      // page CSS does not reach an SVG used as an image, so it carries its own font
+      '<style>text{' + MONO + '}</style><rect width="1200" height="675" fill="' + C.BG + '"/>',
+      svgText(64, 80, 22, '#5dd0e8', week ? 'MINING THIS WEEK' : 'MINING TODAY', ' font-weight="600" fill-opacity=".85" letter-spacing="3" style="' + SANS + '"'),
+      svgText(1136, 80, 22, C.DIMC, label, ' text-anchor="end"')];
+    var size = week ? 320 : 350;
+    o.push(placed(donut(200, noHeat(model.ring), model.centre), week ? 128 : 118, week ? 118 : 128, size));
+    o.push(pictureKey(model, rows, week ? 162 : 176, week ? 46 : 52, week ? 27 : 28));
+    var rule = week ? 484 : 544;
+    o.push('<line x1="64" y1="' + rule + '" x2="1136" y2="' + rule + '" stroke="rgba(255,255,255,0.075)" stroke-width="2"/>');
+    o.push(week ? pictureWeek(model, noHeat) : pictureSentence(model.sentence));
+    o.push('</svg>');
+    return o.join('');
+  }
+
+  // The share view's markup. view = { period, text, src }. The element wires the buttons.
+  function renderShareView(view) {
+    var week = view.period === 'week';
+    var text = view.text;
+    var tab = function (id, name, on) { return '<button type="button" data-act="' + id + '"' + (on ? ' class="on"' : '') + '>' + name + '</button>'; };
+    return '<div class="card">' +
+      '<div class="hd"><div class="lbl">Share</div><button type="button" class="sbtn" data-act="back">Back</button></div>' +
+      '<div class="seg">' + tab('today', 'Today', !week) + tab('week', 'This week', week) + '</div>' +
+      (text ? '<img class="pic" alt="' + esc(text) + '" src="' + esc(view.src) + '">' +
+        '<p class="hint">To add the picture: right-click it, choose Copy image, then paste it into your post.</p>' : '<p class="hint">' + NM + '</p>') +
+      '<textarea class="txt" rows="4" readonly>' + esc(text) + '</textarea>' +
+      '<p class="cnt">' + text.length + '/280</p>' +
+      '<div class="acts">' +
+      (text ? '<a class="primary" href="https://x.com/intent/post?text=' + encodeURIComponent(text) + '" target="_blank" rel="noopener noreferrer">Post to X</a>'
+            : '<a class="primary off" aria-disabled="true">Post to X</a>') +
+      '<button type="button" class="second" data-act="copy"' + (text ? '' : ' disabled') + '>Copy text</button></div>' +
+      '<p class="hint msg"></p></div>';
   }
 
   // ---------------------------------------------------------------- data in (HA statistics)
@@ -712,10 +926,26 @@
     }
     function done() { ctl._busy = false; }
     return loadInput(hass, cfg, new Date(nowMs)).then(function (input) {
-      draw(buildModel(input, cfg));
+      draw(buildModel(input, cfg), input);
     }).catch(function () {
       unavailable();
     }).then(done, done);
+  }
+
+  // The SVG as a PNG data URL, which right-click Copy image takes cleanly. If the canvas refuses, the SVG stays.
+  function toPng(svgUrl, cb) {
+    var img = new Image();
+    img.onload = function () {
+      try {
+        var cv = document.createElement('canvas');
+        cv.width = 1200;
+        cv.height = 675;
+        cv.getContext('2d').drawImage(img, 0, 0, 1200, 675);
+        cb(cv.toDataURL('image/png'));
+      } catch (e) { cb(svgUrl); }
+    };
+    img.onerror = function () { cb(svgUrl); };
+    img.src = svgUrl;
   }
 
   if (typeof customElements !== 'undefined' && typeof HTMLElement !== 'undefined' && !customElements.get('avalon-card')) {
@@ -730,15 +960,72 @@
       setConfig(config) {
         this._cfg = config || {};
         this._last = 0;
+        this._share = null;
       }
       getCardSize() { return 8; }
       set hass(hass) {
         this._hass = hass;
         var self = this;
-        refresh(this, hass, function (model) { self._draw(model); }, Date.now());
+        refresh(this, hass, function (model, input) { self._draw(model, input); }, Date.now());
       }
-      _draw(model) {
-        this._root.innerHTML = '<style>' + CSS + '</style>' + render(model);
+      // While the share view is open a refresh only stores the new figures: the picture and text stay as opened.
+      _draw(model, input) {
+        this._model = model;
+        this._input = input || null;
+        this._at = new Date(this._last || Date.now());
+        if (!this._share) this._paintCard();
+      }
+      _on(act, fn) {
+        var el = this._root.querySelector('[data-act="' + act + '"]');
+        if (el) el.addEventListener('click', fn);
+      }
+      _paintCard() {
+        var self = this;
+        this._root.innerHTML = '<style>' + CSS + '</style>' + render(this._model);
+        this._on('share', function () {
+          self._share = { period: 'today', day: self._model, week: weekModel(self._input, self._cfg), at: self._at, png: {} };
+          self._paintShare();
+        });
+      }
+      _paintShare() {
+        var self = this, s = this._share, period = s.period;
+        var model = period === 'week' ? s.week : s.day;
+        var text = shareText(model, period, this._cfg);
+        var svg = text ? renderSharePicture(model, period, shareLabel(period, s.at), this._cfg) : '';
+        var svgUrl = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+        this._root.innerHTML = '<style>' + CSS + '</style>' + renderShareView({ period: period, text: text, src: s.png[period] || svgUrl });
+        this._on('back', function () { self._share = null; self._paintCard(); });
+        this._on('today', function () { s.period = 'today'; self._paintShare(); });
+        this._on('week', function () { s.period = 'week'; self._paintShare(); });
+        this._on('copy', function () { self._copy(text); });
+        if (!text || s.png[period]) return;
+        toPng(svgUrl, function (png) {
+          s.png[period] = png;
+          var img = self._root.querySelector('.pic');
+          if (img && self._share === s && s.period === period) img.src = png;
+        });
+      }
+      _copy(text) {
+        var root = this._root;
+        var button = root.querySelector('[data-act="copy"]');
+        var box = root.querySelector('.txt');
+        var msg = root.querySelector('.msg');
+        function done() {
+          button.textContent = 'Copied';
+          setTimeout(function () { button.textContent = 'Copy text'; }, 2000);
+        }
+        function old() {                // plain http has no navigator.clipboard, so this is the usual route
+          box.removeAttribute('readonly');
+          box.select();
+          box.setSelectionRange(0, text.length);
+          var ok = false;
+          try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+          box.setAttribute('readonly', '');
+          if (ok) done();
+          else msg.textContent = 'Press and hold the text to copy it.';
+        }
+        if (window.isSecureContext && navigator.clipboard) navigator.clipboard.writeText(text).then(done, old);
+        else old();
       }
     }
     customElements.define('avalon-card', AvalonCard);
@@ -748,7 +1035,8 @@
     }
   }
 
-  var api = { buildModel: buildModel, render: render, CSS: CSS, DEFAULTS: DEFAULTS, statsToInput: statsToInput, loadInput: loadInput, refresh: refresh, COUNTERS: COUNTERS, powerNow: powerNow };
+  var api = { buildModel: buildModel, render: render, CSS: CSS, DEFAULTS: DEFAULTS, statsToInput: statsToInput, loadInput: loadInput, refresh: refresh, COUNTERS: COUNTERS, powerNow: powerNow,
+              weekInput: weekInput, weekModel: weekModel, shareLabel: shareLabel, shareText: shareText, renderSharePicture: renderSharePicture, renderShareView: renderShareView };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.AvalonCard = api;
 })(typeof window !== 'undefined' ? window : this);
