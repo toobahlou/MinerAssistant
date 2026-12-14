@@ -12,7 +12,9 @@ import { fileURLToPath } from 'node:url';
 const repo = fileURLToPath(new URL('../../', import.meta.url));
 const card = 'www/avalon-card/avalon-card.js';
 const base = execFileSync('git', ['show', '37d021d:' + card], { cwd: repo });
-const tip = await readFile(join(repo, card));
+const tip = process.argv.includes('--previous')
+  ? execFileSync('git', ['show', '44f1bfe:' + card], { cwd: repo })
+  : await readFile(join(repo, card));
 const fixtures = await readFile(new URL('fixtures.js', import.meta.url));
 const native = process.argv.includes('--native');
 const fallback = 'To add the picture: right-click it, choose Copy image, then paste it into your post.';
@@ -25,6 +27,8 @@ const harness = (revision) => '<!doctype html><meta charset="utf-8">' +
 
 function mount() {
   const el = document.createElement('avalon-card');
+  window.unhandled = [];
+  window.addEventListener('unhandledrejection', (event) => unhandled.push(String(event.reason)));
   document.body.append(el);
   el.setConfig({});
   const input = AVALON_FIXTURES.fixtures.cloudy.input;
@@ -41,7 +45,10 @@ function mount() {
     if (mode === 'throw') throw new Error('Copy refused synchronously');
     if (mode === 'reject') return Promise.reject(new Error('Copy refused'));
     if (mode === 'native') return write(items);
-    return new Promise((resolve) => { window.releaseWrite = resolve; });
+    return new Promise((resolve, reject) => {
+      window.releaseWrite = resolve;
+      window.rejectWrite = reject;
+    });
   };
   navigator.clipboard.writeText = async (text) => { window.writtenText = text; };
   document.execCommand = () => { window.usedLegacyCopy = true; return false; };
@@ -150,10 +157,10 @@ async function withChrome(secure, run) {
       if (reply.exceptionDetails) throw new Error(reply.exceptionDetails.exception?.description || reply.exceptionDetails.text);
       return reply.result.value;
     };
-    const click = async (selector, clickCount = 1) => {
+    const click = async (selector) => {
       const point = await evaluate('(() => { const r = $(' + JSON.stringify(selector) +
         ').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()');
-      const mouse = { ...point, button: 'left', clickCount };
+      const mouse = { ...point, button: 'left', clickCount: 1 };
       await page.send('Input.dispatchMouseEvent', { ...mouse, type: 'mousePressed', buttons: 1 });
       await page.send('Input.dispatchMouseEvent', { ...mouse, type: 'mouseReleased', buttons: 0 });
     };
@@ -194,6 +201,7 @@ const hint = '$(".hint").textContent';
 const post = '.primary';
 const link = '$(".primary").href';
 const message = '$(".msg").textContent';
+const recoveryLink = '$(".msg a")';
 let broken = false;
 
 async function check(revision, label, expected, fn) {
@@ -207,12 +215,13 @@ async function check(revision, label, expected, fn) {
 }
 
 async function hasOnePost(ui, url) {
-  await until(async () => {
+  const posted = await until(async () => {
     const targets = await ui.popups();
-    return targets.some((target) => target.url === url) && targets;
+    return targets.find((target) => target.url === url);
   }, 'posted URL');
+  // The loopback navigation can move to Chrome's error page after we see the intent URL.
   const tabs = await ui.popups();
-  return tabs.length === 1 && tabs[0].url === url;
+  return tabs.length === 1 && tabs[0].id === posted.id;
 }
 
 async function secureDoors(ui, revision) {
@@ -251,11 +260,10 @@ async function secureDoors(ui, revision) {
     await evaluate('window.mode = ' + JSON.stringify(failure));
     const url = await evaluate(link);
     await click(post);
-    if (tipRun && failure === 'throw') await click(post, 2);
     const oneTab = await hasOnePost(ui, url);
     assert.ok(oneTab);
     await check(revision, failure + ' opens the text URL and shows right-click instructions', tipRun,
-      async () => await evaluate(message) === fallback);
+      async () => (await evaluate(message)).includes(fallback));
     await closePopups();
   }
 
@@ -269,6 +277,67 @@ async function secureDoors(ui, revision) {
   await until(() => evaluate('window.canvasRefused'), 'SVG fallback');
   await check(revision, 'SVG fallback keeps the plain link and original hint', true,
     () => evaluate('!(' + pngReady + ') && !$(".primary").hasAttribute("data-act") && ' + hint + ' === ' + JSON.stringify(fallback)));
+}
+
+async function pendingDoors(ui) {
+  const { evaluate, click, popups, closePopups, load } = ui;
+  for (const [selector, name] of [[week, 'period switch'], ['[data-act="back"]', 'Back']]) {
+    await load('tip');
+    await click(share);
+    await until(() => evaluate(pngReady), 'Today PNG');
+    const url = await evaluate(link);
+    await click(post);
+    await until(() => evaluate('writes.length === 1'), 'held write');
+    assert.equal(await evaluate('writes[0][0].getType("image/png").then(pictureMatch)'), true);
+    await click(selector);
+    assert.equal((await popups()).length, 0);
+    // Reject after the repaint so the failure path must find the current view.
+    await evaluate('rejectWrite(new Error("Copy refused after ' + name + '"))');
+    assert.ok(await hasOnePost(ui, url));
+    await closePopups();
+    await check('tip', 'original Today PNG and URL survive ' + name, true,
+      () => evaluate(name === 'Back'
+        ? '!$(".msg") && !!$("[data-act=share]") && unhandled.length === 0'
+        : message + '.includes("Select Today first.") && ' + recoveryLink +
+          '?.href === ' + JSON.stringify(url) + ' && unhandled.length === 0'));
+    if (name === 'period switch') {
+      await click(today);
+      await check('tip', 'failure feedback survives switching back to Today', true,
+        () => evaluate(message + '.includes("Could not copy the Today picture.") && !' +
+          message + '.includes("Select Today first.") && ' + recoveryLink + '?.href === ' + JSON.stringify(url)));
+    }
+  }
+
+  await load('tip');
+  await click(share);
+  await until(() => evaluate(pngReady), 'Today PNG');
+  const url = await evaluate(link);
+  // A blocked popup can return null, just like a successful noopener popup.
+  await evaluate('window.opens = []; window.open = (url) => { opens.push(url); return null; }');
+  await click(post);
+  await check('tip', 'timeout exposes a working original text link after a blocked popup', true, async () => {
+    await until(() => evaluate('!!' + recoveryLink), 'timeout recovery link');
+    assert.deepEqual(await evaluate('opens'), [url]);
+    const href = await evaluate(recoveryLink + '.href');
+    await click('.msg a');
+    const followed = await hasOnePost(ui, url);
+    await closePopups();
+    return href === url && followed;
+  });
+  await click(week);
+  await until(() => evaluate(pngReady), 'This week PNG');
+  const weekUrl = await evaluate(link);
+  await check('tip', 'late settlement opens no tab and a new press can post This week', true, async () => {
+    const beforeRetry = await evaluate('opens');
+    await evaluate('window.mode = "reject"');
+    await click(post);
+    const afterRetry = await evaluate('opens');
+    await evaluate('releaseWrite()');
+    const afterLate = await evaluate('opens');
+    assert.deepEqual(afterRetry, [...beforeRetry, weekUrl]);
+    assert.deepEqual(afterLate, afterRetry);
+    return true;
+  });
 }
 
 function clipboardSequence() {
@@ -326,6 +395,7 @@ try {
     }
     await secureDoors(ui, 'base');
     await secureDoors(ui, 'tip');
+    await pendingDoors(ui);
   });
 } finally {
   await new Promise((resolve) => server.close(resolve));

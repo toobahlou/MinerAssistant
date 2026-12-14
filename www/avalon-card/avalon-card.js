@@ -778,6 +778,7 @@
 
   var SHARE_IMAGE_FALLBACK = 'To add the picture: right-click it, choose Copy image, then paste it into your post.';
   var SHARE_IMAGE_COPY = 'Post to X copies the picture and opens X with the text in. Press Ctrl+V in the post to add the picture.';
+  var SHARE_COPY_TIMEOUT_MS = 2000;
 
   // The share view's markup. The element wires the buttons.
   function shareImageHint(canCopyPicture) {
@@ -1023,6 +1024,7 @@
         this._on('today', function () { s.period = 'today'; self._paintShare(); });
         this._on('week', function () { s.period = 'week'; self._paintShare(); });
         this._on('copy', function () { self._copy(text); });
+        if (s.postFailure) this._showPostFailure(s);
         if (!text) return;
         if (picture) {
           if (picture.blob) this._on('post', function (event) { self._postPicture(event, picture.blob); });
@@ -1044,17 +1046,38 @@
         event.preventDefault();
         if (this._postingPicture || event.detail > 1) return;
         this._postingPicture = true;
-        var link = event.currentTarget;
-        var msg = this._root.querySelector('.msg');
-        msg.textContent = '';
+        var s = this._share;
+        var post = { href: event.currentTarget.href, period: s.period };
+        var timer;
+        s.postFailure = null;
+        this._root.querySelector('.msg').textContent = '';
         try {
-          await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+          var deadline = new Promise(function (resolve, reject) {
+            timer = setTimeout(reject, SHARE_COPY_TIMEOUT_MS);
+          });
+          await Promise.race([deadline, navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })])]);
         } catch (e) {
-          msg.textContent = SHARE_IMAGE_FALLBACK;
+          s.postFailure = post;
+          if (this._share === s) this._showPostFailure(s);
         } finally {
+          clearTimeout(timer);
           this._postingPicture = false;
-          window.open(link.href, '_blank', 'noopener,noreferrer');
+          window.open(post.href, '_blank', 'noopener,noreferrer');
         }
+      }
+      _showPostFailure(s) {
+        var post = s.postFailure;
+        var label = post.period === 'week' ? 'This week' : 'Today';
+        var msg = this._root.querySelector('.msg');
+        var link = document.createElement('a');
+        link.href = post.href;
+        link.target = '_blank';
+        link.rel = 'noopener noreferrer';
+        link.style.color = 'inherit';
+        link.textContent = 'Open ' + label + ' post on X';
+        msg.textContent = 'Could not copy the ' + label + ' picture. ' +
+          (s.period === post.period ? '' : 'Select ' + label + ' first. ') + SHARE_IMAGE_FALLBACK + ' ';
+        msg.appendChild(link);
       }
       _copy(text) {
         var root = this._root;
