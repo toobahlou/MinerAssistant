@@ -1,8 +1,8 @@
 /* Avalon display card for Home Assistant. Plain JavaScript, no framework, no build step.
  *
  * Read-only: it draws figures, it sends nothing anywhere. No token, no login code, no request outside HA.
- * The share view builds a picture and a text in the browser. "Post to X" is a link the user clicks; the card itself
- * makes no request.
+ * The share view builds the picture and text locally. With clipboard support, Post to X copies the PNG
+ * before opening the text link. The card itself makes no request.
  *
  * Three separable parts in this one file:
  *   buildModel(input, config)  pure. Counter figures in, everything the card shows out. No DOM, no HA.
@@ -776,7 +776,13 @@
     return o.join('');
   }
 
-  // The share view's markup. view = { period, text, src }. The element wires the buttons.
+  var SHARE_IMAGE_FALLBACK = 'To add the picture: right-click it, choose Copy image, then paste it into your post.';
+  var SHARE_IMAGE_COPY = 'Post to X copies the picture and opens X with the text in. Press Ctrl+V in the post to add the picture.';
+
+  // The share view's markup. The element wires the buttons.
+  function shareImageHint(canCopyPicture) {
+    return canCopyPicture ? SHARE_IMAGE_COPY : SHARE_IMAGE_FALLBACK;
+  }
   function renderShareView(view) {
     var week = view.period === 'week';
     var text = view.text;
@@ -785,11 +791,11 @@
       '<div class="hd"><div class="lbl">Share</div><button type="button" class="sbtn" data-act="back">Back</button></div>' +
       '<div class="seg">' + tab('today', 'Today', !week) + tab('week', 'This week', week) + '</div>' +
       (text ? '<img class="pic" alt="' + esc(text) + '" src="' + esc(view.src) + '">' +
-        '<p class="hint">To add the picture: right-click it, choose Copy image, then paste it into your post.</p>' : '<p class="hint">' + NM + '</p>') +
+        '<p class="hint">' + shareImageHint(view.canCopyPicture) + '</p>' : '<p class="hint">' + NM + '</p>') +
       '<textarea class="txt" rows="4" readonly>' + esc(text) + '</textarea>' +
       '<p class="cnt">' + text.length + '/280</p>' +
       '<div class="acts">' +
-      (text ? '<a class="primary" href="https://x.com/intent/post?text=' + encodeURIComponent(text) + '" target="_blank" rel="noopener noreferrer">Post to X</a>'
+      (text ? '<a class="primary"' + (view.canCopyPicture ? ' data-act="post"' : '') + ' href="https://x.com/intent/post?text=' + encodeURIComponent(text) + '" target="_blank" rel="noopener noreferrer">Post to X</a>'
             : '<a class="primary off" aria-disabled="true">Post to X</a>') +
       '<button type="button" class="second" data-act="copy"' + (text ? '' : ' disabled') + '>Copy text</button></div>' +
       '<p class="hint msg"></p></div>';
@@ -953,6 +959,16 @@
     img.src = svgUrl;
   }
 
+  function copyablePng(src) {
+    var prefix = 'data:image/png;base64,';
+    if (!window.isSecureContext || !navigator.clipboard ||
+        typeof navigator.clipboard.write !== 'function' || typeof ClipboardItem !== 'function' ||
+        src.indexOf(prefix) !== 0) return null;
+    var binary = atob(src.slice(prefix.length));
+    var bytes = Uint8Array.from(binary, function (char) { return char.charCodeAt(0); });
+    return new Blob([bytes], { type: 'image/png' });
+  }
+
   if (typeof customElements !== 'undefined' && typeof HTMLElement !== 'undefined' && !customElements.get('avalon-card')) {
     class AvalonCard extends HTMLElement {
       constructor() {
@@ -998,17 +1014,47 @@
         var text = shareText(model, period, this._cfg);
         var svg = text ? renderSharePicture(model, period, shareLabel(period, s.at), this._cfg) : '';
         var svgUrl = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
-        this._root.innerHTML = '<style>' + CSS + '</style>' + renderShareView({ period: period, text: text, src: s.png[period] || svgUrl });
+        var picture = s.png[period];
+        this._root.innerHTML = '<style>' + CSS + '</style>' + renderShareView({
+          period: period, text: text, src: picture ? picture.src : svgUrl,
+          canCopyPicture: !!(text && picture && picture.blob)
+        });
         this._on('back', function () { self._share = null; self._paintCard(); });
         this._on('today', function () { s.period = 'today'; self._paintShare(); });
         this._on('week', function () { s.period = 'week'; self._paintShare(); });
         this._on('copy', function () { self._copy(text); });
-        if (!text || s.png[period]) return;
+        if (!text) return;
+        if (picture) {
+          if (picture.blob) this._on('post', function (event) { self._postPicture(event, picture.blob); });
+          return;
+        }
         toPng(svgUrl, function (png) {
-          s.png[period] = png;
-          var img = self._root.querySelector('.pic');
-          if (img && self._share === s && s.period === period) img.src = png;
+          if (s.png[period]) return;
+          var blob = copyablePng(png);
+          s.png[period] = { src: png, blob: blob };
+          if (self._share !== s || s.period !== period) return;
+          self._root.querySelector('.pic').src = png;
+          if (!blob) return;
+          self._root.querySelector('.hint').textContent = shareImageHint(true);
+          self._root.querySelector('.primary').setAttribute('data-act', 'post');
+          self._on('post', function (event) { self._postPicture(event, blob); });
         });
+      }
+      async _postPicture(event, blob) {
+        event.preventDefault();
+        if (this._postingPicture || event.detail > 1) return;
+        this._postingPicture = true;
+        var link = event.currentTarget;
+        var msg = this._root.querySelector('.msg');
+        msg.textContent = '';
+        try {
+          await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+        } catch (e) {
+          msg.textContent = SHARE_IMAGE_FALLBACK;
+        } finally {
+          this._postingPicture = false;
+          window.open(link.href, '_blank', 'noopener,noreferrer');
+        }
       }
       _copy(text) {
         var root = this._root;
